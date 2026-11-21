@@ -1,0 +1,392 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { open, type Database } from 'sqlite';
+import sqlite3 from 'sqlite3';
+import { join, resolve } from 'path';
+import { randomUUID } from 'crypto';
+
+let dbInstance: Database | null = null;
+
+async function getDb(): Promise<Database> {
+  if (dbInstance) return dbInstance;
+  
+  const dbPath = process.env.DATABASE_PATH 
+    ? resolve(process.env.DATABASE_PATH)
+    : join(process.cwd(), 'data', 'workpulse.db');
+  
+  dbInstance = await open({
+    filename: dbPath,
+    driver: sqlite3.Database
+  });
+  
+  return dbInstance;
+}
+
+// Transform database employee to UI format
+function transformEmployee(row: any): any {
+  return {
+    id: row.employee_id?.toString() ?? row.id,
+    employee_code: row.employee_code,
+    full_name: row.employee_name ?? row.full_name,
+    email: row.email,
+    department: row.department,
+    job_title: row.designation ?? row.job_title,
+    status: row.status ?? 'Active',
+    hire_date: row.hire_date ?? row.joining_date,
+    created_at: row.created_at
+  };
+}
+
+// Transform database cycle to UI format
+function transformCycle(row: any): any {
+  return {
+    id: row.period_id?.toString() ?? row.id,
+    name: row.name,
+    starts_on: row.start_date ?? row.starts_on,
+    ends_on: row.end_date ?? row.ends_on,
+    status: row.status ?? 'Active',
+    created_at: row.created_at
+  };
+}
+
+// Transform database assessment to UI format
+function transformAssessment(row: any): any {
+  return {
+    id: row.assessment_id?.toString() ?? row.id,
+    employee_id: row.employee_id?.toString() ?? row.employee_id,
+    cycle_id: row.period_id?.toString() ?? row.cycle_id,
+    reviewer: row.reviewer,
+    overall_score: row.overall_score,
+    feedback: row.comments ?? row.feedback,
+    created_at: row.created_at
+  };
+}
+
+export async function GET(request: NextRequest) {
+  try {
+    const db = await getDb();
+    const searchParams = request.nextUrl.searchParams;
+    const type = searchParams.get('type') || 'all';
+
+    let employees: any[] = [];
+    let cycles: any[] = [];
+    let assessments: any[] = [];
+
+    // Get employees from correct table and transform
+    if (type === 'all' || type === 'employees') {
+      const rows = await db.all(`
+        SELECT * FROM employees 
+        ORDER BY created_at DESC
+      `);
+      employees = rows.map(transformEmployee);
+    }
+
+    // Get cycles from performance_periods and transform
+    if (type === 'all' || type === 'cycles') {
+      const rows = await db.all(`
+        SELECT * FROM performance_periods 
+        ORDER BY start_date DESC
+      `);
+      cycles = rows.map(transformCycle);
+    }
+
+    // Get assessments and transform
+    if (type === 'all' || type === 'assessments') {
+      const rows = await db.all(`
+        SELECT * FROM assessments 
+        ORDER BY created_at DESC
+      `);
+      assessments = rows.map(transformAssessment);
+    }
+
+    return NextResponse.json({ employees, cycles, assessments });
+  } catch (error) {
+    console.error('Workspace data error:', error);
+    return NextResponse.json({ error: 'Failed to load workspace data' }, { status: 500 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const { action, data, ...rest } = body;
+    
+    const db = await getDb();
+    
+    // Seed action
+    if (action === 'seed') {
+      return seedDatabase(db);
+    }
+    
+    // Create employee
+    if (action === 'create-employee') {
+      const { employee_code, full_name, email, department, job_title, status, hire_date } = data;
+      if (!employee_code || !full_name || !department) {
+        return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+      }
+      
+      const id = randomUUID();
+      const createdAt = new Date().toISOString();
+      
+      await db.run(`
+        INSERT INTO employees (employee_id, employee_code, employee_name, department, job_title, status, hire_date, email, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, id, employee_code, full_name, department, job_title || 'Team Member', status || 'Active', hire_date, email, createdAt);
+      
+      const employee = await db.get('SELECT * FROM employees WHERE employee_id = ?', id);
+      return NextResponse.json({ employee });
+    }
+    
+    // Create cycle
+    if (action === 'create-cycle') {
+      const { name, starts_on, ends_on, status } = data;
+      if (!name || !starts_on || !ends_on) {
+        return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+      }
+      
+      const id = randomUUID();
+      const createdAt = new Date().toISOString();
+      
+      await db.run(`
+        INSERT INTO performance_periods (period_id, name, start_date, end_date, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `, id, name, starts_on, ends_on, status || 'Draft', createdAt);
+      
+      const cycle = await db.get('SELECT * FROM performance_periods WHERE period_id = ?', id);
+      return NextResponse.json({ cycle });
+    }
+    
+    // Create assessment
+    if (action === 'create-assessment') {
+      const { employee_id, cycle_id, reviewer, overall_score, feedback } = data;
+      if (!employee_id || !cycle_id || !reviewer) {
+        return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+      }
+      
+      const id = randomUUID();
+      const createdAt = new Date().toISOString();
+      
+      await db.run(`
+        INSERT INTO assessments (assessment_id, employee_id, period_id, reviewer, overall_score, comments, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `, id, employee_id, cycle_id, reviewer, overall_score, feedback, createdAt);
+      
+      const assessment = await db.get('SELECT * FROM assessments WHERE assessment_id = ?', id);
+      return NextResponse.json({ assessment });
+    }
+    
+    return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
+  } catch (error: any) {
+    console.error('Workspace action error:', error);
+    if (error.message?.includes('UNIQUE constraint') || error.message?.includes('already exists')) {
+      return NextResponse.json({ error: 'Employee ID or code already exists' }, { status: 409 });
+    }
+    return NextResponse.json({ error: 'Failed to execute action' }, { status: 500 });
+  }
+}
+
+export async function PUT(request: NextRequest) {
+  try {
+    const db = await getDb();
+    const body = await request.json();
+    const { type, id, ...rest } = body;
+    
+    if (type === 'employee') {
+      const { full_name, email, department, job_title, status, hire_date } = rest;
+      
+      await db.run(`
+        UPDATE employees 
+        SET employee_name = ?, email = ?, department = ?, job_title = ?, status = ?, hire_date = ?
+        WHERE employee_id = ?
+      `, full_name, email, department, job_title, status, hire_date, id);
+      
+      const employee = await db.get('SELECT * FROM employees WHERE employee_id = ?', id);
+      return NextResponse.json({ employee });
+    }
+    
+    if (type === 'cycle') {
+      const { status, name, starts_on, ends_on } = rest;
+      
+      const updates: string[] = [];
+      const values: any[] = [];
+      
+      if (status !== undefined) {
+        updates.push('status = ?');
+        values.push(status);
+      }
+      if (name !== undefined) {
+        updates.push('name = ?');
+        values.push(name);
+      }
+      if (starts_on !== undefined) {
+        updates.push('start_date = ?');
+        values.push(starts_on);
+      }
+      if (ends_on !== undefined) {
+        updates.push('end_date = ?');
+        values.push(ends_on);
+      }
+      
+      if (updates.length === 0) {
+        return NextResponse.json({ error: 'No updates provided' }, { status: 400 });
+      }
+      
+      values.push(id);
+      await db.run(
+        `UPDATE performance_periods SET ${updates.join(', ')} WHERE period_id = ?`,
+        ...values
+      );
+      
+      const cycle = await db.get('SELECT * FROM performance_periods WHERE period_id = ?', id);
+      return NextResponse.json({ cycle });
+    }
+    
+    if (type === 'assessment') {
+      const { employee_id, cycle_id, reviewer, overall_score, feedback } = rest;
+      
+      await db.run(`
+        UPDATE assessments 
+        SET employee_id = ?, period_id = ?, reviewer = ?, overall_score = ?, comments = ?
+        WHERE assessment_id = ?
+      `, employee_id, cycle_id, reviewer, overall_score, feedback, id);
+      
+      const assessment = await db.get('SELECT * FROM assessments WHERE assessment_id = ?', id);
+      return NextResponse.json({ assessment });
+    }
+    
+    return NextResponse.json({ error: 'Invalid type' }, { status: 400 });
+  } catch (error) {
+    console.error('Update error:', error);
+    return NextResponse.json({ error: 'Failed to update' }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const db = await getDb();
+    const { searchParams } = new URL(request.url);
+    const type = searchParams.get('type');
+    const id = searchParams.get('id');
+    
+    if (!type || !id) {
+      return NextResponse.json({ error: 'Missing type or id' }, { status: 400 });
+    }
+    
+    if (type === 'employee') {
+      await db.run('DELETE FROM employees WHERE employee_id = ?', id);
+      return NextResponse.json({ success: true });
+    }
+    
+    if (type === 'cycle') {
+      // Delete cycle and its assessments
+      await db.run('DELETE FROM assessments WHERE period_id = ?', id);
+      await db.run('DELETE FROM performance_periods WHERE period_id = ?', id);
+      return NextResponse.json({ success: true });
+    }
+    
+    if (type === 'assessment') {
+      await db.run('DELETE FROM assessments WHERE assessment_id = ?', id);
+      return NextResponse.json({ success: true });
+    }
+    
+    return NextResponse.json({ error: 'Invalid type' }, { status: 400 });
+  } catch (error) {
+    console.error('Delete error:', error);
+    return NextResponse.json({ error: 'Failed to delete' }, { status: 500 });
+  }
+}
+
+async function seedDatabase(db: Database) {
+  // Create employees table if not exists with correct schema
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS employees (
+      employee_id TEXT PRIMARY KEY,
+      employee_code TEXT NOT NULL UNIQUE,
+      employee_name TEXT NOT NULL,
+      department TEXT NOT NULL,
+      job_title TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Active',
+      hire_date TEXT,
+      email TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  // Create performance_periods table if not exists
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS performance_periods (
+      period_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Draft',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  // Create assessments table if not exists
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS assessments (
+      assessment_id TEXT PRIMARY KEY,
+      employee_id TEXT NOT NULL,
+      period_id TEXT NOT NULL,
+      reviewer TEXT NOT NULL,
+      overall_score REAL NOT NULL,
+      comments TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  // Insert demo employees with proper UUIDs and column names
+  const demoEmployees = [
+    { employee_code: 'EMP001', employee_name: 'John Smith', department: 'Engineering', job_title: 'Senior Developer', hire_date: '2020-01-15' },
+    { employee_code: 'EMP002', employee_name: 'Sarah Johnson', department: 'Marketing', job_title: 'Marketing Specialist', hire_date: '2021-03-10' },
+    { employee_code: 'EMP003', employee_name: 'Michael Chen', department: 'Sales', job_title: 'Sales Executive', hire_date: '2019-06-01' },
+    { employee_code: 'EMP004', employee_name: 'Emily Davis', department: 'HR', job_title: 'HR Coordinator', hire_date: '2022-01-20' },
+    { employee_code: 'EMP005', employee_name: 'David Wilson', department: 'Engineering', job_title: 'QA Engineer', hire_date: '2020-08-12' },
+  ];
+
+  for (const emp of demoEmployees) {
+    await db.run(`
+      INSERT OR IGNORE INTO employees (employee_id, employee_code, employee_name, department, job_title, status, hire_date)
+      VALUES (?, ?, ?, ?, ?, 'Active', ?)
+    `, randomUUID(), emp.employee_code, emp.employee_name, emp.department, emp.job_title, emp.hire_date);
+  }
+
+  // Insert demo review cycles
+  const demoCycles = [
+    { name: 'Q4 2024 Review', start_date: '2024-10-01', end_date: '2024-12-31', status: 'Active' },
+    { name: 'Q3 2024 Review', start_date: '2024-07-01', end_date: '2024-09-30', status: 'Completed' },
+    { name: 'Q2 2024 Review', start_date: '2024-04-01', end_date: '2024-06-30', status: 'Completed' },
+    { name: 'Q1 2024 Review', start_date: '2024-01-01', end_date: '2024-03-31', status: 'Completed' }
+  ];
+
+  for (const cycle of demoCycles) {
+    await db.run(`
+      INSERT OR IGNORE INTO performance_periods (period_id, name, start_date, end_date, status)
+      VALUES (?, ?, ?, ?, ?)
+    `, randomUUID(), cycle.name, cycle.start_date, cycle.end_date, cycle.status);
+  }
+
+  // Get employee IDs for assessments
+  const employeeRows = await db.all('SELECT employee_id, employee_code FROM employees');
+  const periodRows = await db.all('SELECT period_id, name FROM performance_periods WHERE status = "Active" OR status = "Completed"');
+
+  // Insert some sample assessments
+  const sampleAssessments = [
+    { employee_code: 'EMP001', cycle_name: 'Q4 2024 Review', reviewer: 'Admin', overall_score: 85, comments: 'Excellent performance this quarter. Strong leadership qualities demonstrated.' },
+    { employee_code: 'EMP002', cycle_name: 'Q4 2024 Review', reviewer: 'Admin', overall_score: 78, comments: 'Good progress on marketing initiatives. Focus on creative output.' },
+  ];
+
+  for (const assessment of sampleAssessments) {
+    const emp = employeeRows.find((e: any) => e.employee_code === assessment.employee_code);
+    const cycle = periodRows.find((c: any) => c.name === assessment.cycle_name);
+    if (emp && cycle) {
+      await db.run(`
+        INSERT INTO assessments (assessment_id, employee_id, period_id, reviewer, overall_score, comments, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      `, randomUUID(), emp.employee_id, cycle.period_id, assessment.reviewer, assessment.overall_score, assessment.comments);
+    }
+  }
+
+  return NextResponse.json({ success: true, message: 'Sample data seeded' });
+}

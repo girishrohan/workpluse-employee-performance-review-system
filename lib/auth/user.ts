@@ -1,5 +1,20 @@
-import { createClient } from '@/lib/supabase/server';
+import { randomUUID } from 'crypto';
 import type { User, UserRole } from './types';
+import { getDb, initSchema, autoSeedAdmin } from '../db/client';
+
+// Convert SQLite row to User type
+function rowToUser(row: any): User {
+  return {
+    id: String(row.id ?? row.user_id ?? ''),
+    email: row.email,
+    password_hash: row.password_hash,
+    role: row.role,
+    full_name: row.full_name,
+    employee_code: row.employee_code ?? null,
+    created_at: row.created_at,
+    updated_at: row.updated_at ?? row.created_at,
+  };
+}
 
 export async function createUser(
   email: string,
@@ -7,93 +22,100 @@ export async function createUser(
   role: UserRole,
   fullName: string
 ): Promise<User> {
-  const supabase = await createClient();
-  
-  const { data, error } = await supabase
-    .from('users')
-    .insert({
-      email,
-      password_hash: passwordHash,
-      role,
-      full_name: fullName,
-      employee_code: null,
-    })
-    .select()
-    .single();
+  await initSchema();
+  const db = await getDb();
 
-  if (error) {
-    if (error.code === '23505') {
-      throw new Error('User with this email already exists');
-    }
-    throw new Error(`Failed to create user: ${error.message}`);
+  // Check if user already exists
+  const existing = await db.get<any>(
+    'SELECT * FROM users WHERE LOWER(email) = LOWER(?)',
+    email.trim()
+  );
+  if (existing) {
+    throw new Error('User with this email already exists');
   }
 
-  return data;
+  const userId = randomUUID();
+  const now = new Date().toISOString();
+
+  const columns = await db.all<{ name: string }[]>('PRAGMA table_info(users)');
+  const colNames = new Set(columns.map((c) => c.name));
+
+  if (colNames.has('id')) {
+    await db.run(
+      `INSERT INTO users (id, email, password_hash, role, full_name, employee_code, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`,
+      userId,
+      email.toLowerCase(),
+      passwordHash,
+      role,
+      fullName,
+      now,
+      now
+    );
+  } else {
+    await db.run(
+      `INSERT INTO users (email, password_hash, role, full_name, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      email.toLowerCase(),
+      passwordHash,
+      role,
+      fullName,
+      now
+    );
+  }
+
+  const dbUser = await getUserByEmail(email);
+  if (!dbUser) {
+    throw new Error('Failed to retrieve newly created user');
+  }
+  return dbUser;
 }
 
 export async function getUserByEmail(email: string): Promise<User | null> {
-  const supabase = await createClient();
-  
-  const { data, error } = await supabase
-    .from('users')
-    .select('*')
-    .eq('email', email.toLowerCase())
-    .single();
-
-  if (error) {
-    if (error.code === 'PGRST116') return null; // Not found
-    throw new Error(`Failed to get user: ${error.message}`);
-  }
-
-  return data;
+  const db = await getDb();
+  const dbUser = await db.get<any>(
+    'SELECT * FROM users WHERE LOWER(email) = LOWER(?)',
+    email.trim()
+  );
+  return dbUser ? rowToUser(dbUser) : null;
 }
 
 export async function getUserById(id: string): Promise<User | null> {
-  const supabase = await createClient();
-  
-  const { data, error } = await supabase
-    .from('users')
-    .select('*')
-    .eq('id', id)
-    .single();
-
-  if (error) {
-    if (error.code === 'PGRST116') return null;
-    throw new Error(`Failed to get user: ${error.message}`);
-  }
-
-  return data;
+  const db = await getDb();
+  const dbUser = await db.get<any>(
+    'SELECT * FROM users WHERE id = ? OR CAST(user_id AS TEXT) = ?',
+    id,
+    id
+  );
+  return dbUser ? rowToUser(dbUser) : null;
 }
 
 export async function updateUserRole(userId: string, role: UserRole): Promise<void> {
-  const supabase = await createClient();
-  
-  const { error } = await supabase
-    .from('users')
-    .update({ role, updated_at: new Date().toISOString() })
-    .eq('id', userId);
+  const db = await getDb();
+  await db.run(
+    'UPDATE users SET role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? OR CAST(user_id AS TEXT) = ?',
+    role,
+    userId,
+    userId
+  );
+}
 
-  if (error) {
-    throw new Error(`Failed to update user role: ${error.message}`);
-  }
+export async function updateUser(
+  userId: string,
+  data: Partial<Omit<User, 'id' | 'password_hash' | 'created_at' | 'updated_at'>>
+): Promise<void> {
+  const db = await getDb();
+  const fields = Object.keys(data).map((key) => `${key} = ?`).join(', ');
+  const values = Object.values(data);
+  await db.run(
+    `UPDATE users SET ${fields}, updated_at = CURRENT_TIMESTAMP WHERE id = ? OR CAST(user_id AS TEXT) = ?`,
+    ...values,
+    userId,
+    userId
+  );
 }
 
 export async function seedDefaultAdmin(): Promise<void> {
-  const { hashPassword } = await import('./password');
-  
-  const adminEmail = 'admin@workpulse.local';
-  const adminPassword = 'Admin@WorkPulse2024';
-  const adminName = 'Admin';
-  
-  const existing = await getUserByEmail(adminEmail);
-  if (existing) {
-    // Ensure admin has correct role
-    if (existing.role !== 'admin') {
-      await updateUserRole(existing.id, 'admin');
-    }
-    return;
-  }
-  
-  const passwordHash = await hashPassword(adminPassword);
-  await createUser(adminEmail, passwordHash, 'admin', adminName);
+  const db = await getDb();
+  await autoSeedAdmin(db);
 }

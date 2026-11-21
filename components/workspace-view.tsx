@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useMemo, useState, type FormEvent } from "react";
 import useSWR from "swr";
 import { Activity, ArrowRight, ArrowUpRight, CalendarDays, Check, CirclePlus, ClipboardCheck, Clock3, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
 import { useWorkspaceUserId } from "@/components/workspace-user";
 
 type Employee = {
@@ -18,12 +17,32 @@ type Employee = {
   hire_date: string;
   created_at: string;
 };
-type Cycle = { id: string; name: string; starts_on: string; ends_on: string; status: "Draft" | "Active" | "Completed"; created_at: string };
-type Assessment = { id: string; employee_id: string; cycle_id: string; reviewer: string; overall_score: number; feedback: string; created_at: string };
+
+type Cycle = { 
+  id: string; 
+  name: string; 
+  starts_on: string; 
+  ends_on: string; 
+  status: "Draft" | "Active" | "Completed"; 
+  created_at: string 
+};
+
+type Assessment = { 
+  id: string; 
+  employee_id: string; 
+  cycle_id: string; 
+  reviewer: string; 
+  overall_score: number; 
+  feedback: string; 
+  created_at: string 
+};
+
 type WorkspaceData = { employees: Employee[]; cycles: Cycle[]; assessments: Assessment[] };
+
 const EMPTY_EMPLOYEES: Employee[] = [];
 const EMPTY_CYCLES: Cycle[] = [];
 const EMPTY_ASSESSMENTS: Assessment[] = [];
+
 export type WorkspaceSection = "dashboard" | "employees" | "cycles" | "assessments";
 
 const pageContent: Record<WorkspaceSection, { eyebrow: string; title: string; description: string }> = {
@@ -33,22 +52,63 @@ const pageContent: Record<WorkspaceSection, { eyebrow: string; title: string; de
   assessments: { eyebrow: "REVIEW RECORDS", title: "Turn feedback into forward motion.", description: "Capture thoughtful assessments and keep a clear record of progress." },
 };
 
+// API fetcher
 async function loadWorkspaceData(): Promise<WorkspaceData> {
-  const supabase = createClient();
-  const [employeesResult, cyclesResult, assessmentsResult] = await Promise.all([
-    supabase.from("workpulse_employees").select("*").order("created_at", { ascending: false }),
-    supabase.from("workpulse_review_cycles").select("*").order("starts_on", { ascending: false }),
-    supabase.from("workpulse_assessments").select("*").order("created_at", { ascending: false }),
+  const [employeesRes, cyclesRes, assessmentsRes] = await Promise.all([
+    fetch('/api/workspace?type=employees').then(r => r.json()).catch(() => ({ employees: [] })),
+    fetch('/api/workspace?type=cycles').then(r => r.json()).catch(() => ({ cycles: [] })),
+    fetch('/api/workspace?type=assessments').then(r => r.json()).catch(() => ({ assessments: [] })),
   ]);
-  const firstError = employeesResult.error ?? cyclesResult.error ?? assessmentsResult.error;
-  if (firstError) throw firstError;
-  return { employees: employeesResult.data ?? [], cycles: cyclesResult.data ?? [], assessments: assessmentsResult.data ?? [] };
+  return {
+    employees: employeesRes.employees ?? [],
+    cycles: cyclesRes.cycles ?? [],
+    assessments: assessmentsRes.assessments ?? [],
+  };
+}
+
+async function apiCall(action: string, data: any) {
+  const response = await fetch('/api/workspace', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, data }),
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({ error: 'Request failed' }));
+    throw new Error(err.error || 'Request failed');
+  }
+  return response.json();
+}
+
+async function apiUpdate(type: string, id: string, data: any) {
+  const response = await fetch('/api/workspace', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type, id, ...data }),
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({ error: 'Request failed' }));
+    throw new Error(err.error || 'Request failed');
+  }
+  return response.json();
+}
+
+async function apiDelete(type: string, id: string) {
+  const response = await fetch(`/api/workspace?type=${type}&id=${id}`, {
+    method: 'DELETE',
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({ error: 'Request failed' }));
+    throw new Error(err.error || 'Request failed');
+  }
+  return response.json();
 }
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat("en", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(`${value.slice(0, 10)}T12:00:00Z`));
 }
+
 function scoreTone(score: number) { return score >= 80 ? "score-high" : score >= 60 ? "score-mid" : "score-low"; }
+
 function initials(name: string) { return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase(); }
 
 export function WorkspaceView({ section }: { section: WorkspaceSection }) {
@@ -73,72 +133,95 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
       status: String(form.get("status") ?? "Active"),
       hire_date: String(form.get("hire_date")),
     };
-    const supabase = createClient();
-    const result = employeeEditor
-      ? await supabase.from("workpulse_employees").update(values).eq("id", employeeEditor.id)
-      : await supabase.from("workpulse_employees").insert({ ...values, user_id: userId });
-    if (result.error) { setNotice(result.error.code === "23505" ? "That employee ID is already in use." : "We couldn’t save this employee. Check the details and try again."); return; }
-    await mutate();
-    setEmployeeEditor(false);
-    setNotice(employeeEditor ? "Employee details updated." : "Employee added to your workspace.");
+
+    try {
+      if (employeeEditor) {
+        await apiUpdate('employee', employeeEditor.id, values);
+        setNotice("Employee details updated.");
+      } else {
+        await apiCall('create-employee', values);
+        setNotice("Employee added to your workspace.");
+      }
+      await mutate();
+      setEmployeeEditor(false);
+    } catch (e: any) {
+      setNotice(e.message?.includes('already exists') ? "That employee ID is already in use." : "We couldn't save this employee. Check the details and try again.");
+    }
   }
 
   async function removeEmployee(employee: Employee) {
     if (!window.confirm(`Remove ${employee.full_name} and their linked review records?`)) return;
-    const { error: deleteError } = await createClient().from("workpulse_employees").delete().eq("id", employee.id);
-    if (deleteError) { setNotice("We couldn’t remove this employee. Please try again."); return; }
-    await mutate();
-    setNotice("Employee removed.");
+    
+    try {
+      await apiDelete('employee', employee.id);
+      await mutate();
+      setNotice("Employee removed.");
+    } catch (e) {
+      setNotice("We couldn't remove this employee. Please try again.");
+    }
   }
 
   async function saveCycle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const supabase = createClient();
-    const { error: saveError } = await supabase.from("workpulse_review_cycles").insert({
-      user_id: userId,
+    const values = {
       name: String(form.get("name")).trim(),
       starts_on: String(form.get("starts_on")),
       ends_on: String(form.get("ends_on")),
       status: String(form.get("status")),
-    });
-    if (saveError) { setNotice("We couldn’t save this cycle. Check the dates and try again."); return; }
-    await mutate();
-    setCycleEditor(false);
-    setNotice("Review cycle created.");
+    };
+
+    try {
+      await apiCall('create-cycle', values);
+      await mutate();
+      setCycleEditor(false);
+      setNotice("Review cycle created.");
+    } catch (e) {
+      setNotice("We couldn't save this cycle. Check the dates and try again.");
+    }
   }
 
   async function updateCycleStatus(cycle: Cycle, status: Cycle["status"]) {
-    const { error: updateError } = await createClient().from("workpulse_review_cycles").update({ status }).eq("id", cycle.id);
-    if (updateError) { setNotice("We couldn’t update this cycle."); return; }
-    await mutate();
-    setNotice(`Cycle marked ${status.toLowerCase()}.`);
+    try {
+      await apiUpdate('cycle', cycle.id, { status });
+      await mutate();
+      setNotice(`Cycle marked ${status.toLowerCase()}.`);
+    } catch (e) {
+      setNotice("We couldn't update this cycle.");
+    }
   }
 
   async function removeCycle(cycle: Cycle) {
-    if (!window.confirm(`Delete “${cycle.name}” and its assessments?`)) return;
-    const { error: deleteError } = await createClient().from("workpulse_review_cycles").delete().eq("id", cycle.id);
-    if (deleteError) { setNotice("We couldn’t delete this cycle."); return; }
-    await mutate();
-    setNotice("Review cycle deleted.");
+    if (!window.confirm(`Delete "${cycle.name}" and its assessments?`)) return;
+    
+    try {
+      await apiDelete('cycle', cycle.id);
+      await mutate();
+      setNotice("Review cycle deleted.");
+    } catch (e) {
+      setNotice("We couldn't delete this cycle.");
+    }
   }
 
   async function saveAssessment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const supabase = createClient();
-    const { error: saveError } = await supabase.from("workpulse_assessments").insert({
-      user_id: userId,
+    const values = {
       employee_id: String(form.get("employee_id")),
       cycle_id: String(form.get("cycle_id")),
       reviewer: String(form.get("reviewer")).trim(),
       overall_score: Number(form.get("overall_score")),
       feedback: String(form.get("feedback")).trim(),
-    });
-    if (saveError) { setNotice("We couldn’t save this assessment. Check the details and try again."); return; }
-    await mutate();
-    setAssessmentEditor(false);
-    setNotice("Assessment saved.");
+    };
+
+    try {
+      await apiCall('create-assessment', values);
+      await mutate();
+      setAssessmentEditor(false);
+      setNotice("Assessment saved.");
+    } catch (e) {
+      setNotice("We couldn't save this assessment. Check the details and try again.");
+    }
   }
 
   const employees = data?.employees ?? EMPTY_EMPLOYEES;
@@ -157,7 +240,7 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
       </section>
 
       {notice && <div className="inline-notice" role="status"><Check size={16} />{notice}<button type="button" aria-label="Dismiss message" onClick={() => setNotice("")}><X size={15} /></button></div>}
-      {error && <div className="data-error" role="alert"><strong>Your workspace couldn’t load.</strong><span>Check your Supabase connection and try again.</span><button className="button button-outline button-sm" type="button" onClick={() => mutate()}>Retry</button></div>}
+      {error && <div className="data-error" role="alert"><strong>Your workspace couldn't load.</strong><span>Check your connection and try again.</span><button className="button button-outline button-sm" type="button" onClick={() => mutate()}>Retry</button></div>}
       {isLoading && !data ? <div className="loading-panel" role="status">Loading your workspace…</div> : (
         <>
           {section === "dashboard" && <Dashboard employees={employees} cycles={cycles} assessments={assessments} averageScore={averageScore} employeeMap={employeeMap} cycleMap={cycleMap} />}
@@ -177,7 +260,11 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
           {section === "assessments" && <>
             {assessmentEditor && <AssessmentEditor employees={employees} cycles={cycles.filter((cycle) => cycle.status !== "Completed")} onCancel={() => setAssessmentEditor(false)} onSubmit={saveAssessment} />}
             <section className="panel"><div className="panel-toolbar"><div><h2>Assessment history</h2><p>{assessments.length} {assessments.length === 1 ? "review" : "reviews"} recorded</p></div><span className="panel-icon"><ClipboardCheck size={19} /></span></div>
-              {assessments.length ? <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>REVIEW CYCLE</th><th>SCORE</th><th>REVIEWER</th><th>FEEDBACK</th><th>DATE</th></tr></thead><tbody>{assessments.map((assessment) => { const employee = employeeMap.get(assessment.employee_id); const cycle = cycleMap.get(assessment.cycle_id); return <tr key={assessment.id}><td><div className="person-cell"><span className="person-avatar">{initials(employee?.full_name ?? "Unknown")}</span><span><strong>{employee?.full_name ?? "Employee removed"}</strong><small>{employee?.employee_code ?? "Review record"}</small></span></div></td><td>{cycle?.name ?? "Cycle removed"}</td><td><span className={`score-value ${scoreTone(Number(assessment.overall_score))}`}>{Number(assessment.overall_score).toFixed(1)}</span></td><td>{assessment.reviewer}</td><td><span className="feedback-summary" title={assessment.feedback}>{assessment.feedback || "No written feedback"}</span></td><td>{formatDate(assessment.created_at)}</td></tr>; })}</tbody></table></div> : <EmptyState title="Make space for meaningful feedback" copy="Your assessment history will be ready when you complete your first review." action={employees.length && cycles.length ? <button type="button" className="button button-primary button-sm" onClick={() => setAssessmentEditor(true)}><Plus size={15} />Start an assessment</button> : <Link className="button button-outline button-sm" href={employees.length ? "/cycles" : "/employees"}>{employees.length ? "Set up a review cycle" : "Add your first employee"}<ArrowRight size={15} /></Link>} />}
+              {assessments.length ? (
+                <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>REVIEW CYCLE</th><th>SCORE</th><th>REVIEWER</th><th>FEEDBACK</th><th>DATE</th></tr></thead><tbody>{assessments.map((assessment) => { const employee = employeeMap.get(assessment.employee_id); const cycle = cycleMap.get(assessment.cycle_id); return <tr key={assessment.id}><td><div className="person-cell"><span className="person-avatar">{initials(employee?.full_name ?? "Unknown")}</span><span><strong>{employee?.full_name ?? "Employee removed"}</strong><small>{employee?.employee_code ?? "Review record"}</small></span></div></td><td>{cycle?.name ?? "Cycle removed"}</td><td><span className={`score-value ${scoreTone(Number(assessment.overall_score))}`}>{Number(assessment.overall_score).toFixed(1)}</span></td><td>{assessment.reviewer}</td><td><span className="feedback-summary" title={assessment.feedback}>{assessment.feedback || "No written feedback"}</span></td><td>{formatDate(assessment.created_at)}</td></tr>; })}</tbody></table></div>
+              ) : (
+                <EmptyState title="Make space for meaningful feedback" copy="Your assessment history will be ready when you complete your first review." action={employees.length && cycles.length ? <button type="button" className="button button-primary button-sm" onClick={() => setAssessmentEditor(true)}><Plus size={15} />Start an assessment</button> : <Link className="button button-outline button-sm" href={employees.length ? "/cycles" : "/employees"}>Set up a review cycle<ArrowRight size={15} /></Link>} />
+              )}
             </section>
           </>}
         </>
@@ -197,10 +284,10 @@ function Dashboard({ employees, cycles, assessments, averageScore, employeeMap, 
         <MetricCard label="Active team members" value={String(activeEmployees)} foot={`${employees.length} total in your directory`} icon={<Users size={18} />} accent="teal" />
         <MetricCard label="Average performance" value={averageScore === null ? "—" : `${averageScore}`} foot={averageScore === null ? "Add an assessment to see a score" : `${assessments.length} reviews inform this score`} icon={<Activity size={18} />} accent="navy" score={averageScore} />
         <MetricCard label="Open review cycles" value={String(activeCycles)} foot={cycles.length ? `${cycles.length} cycles set up` : "Create your first review cycle"} icon={<CalendarDays size={18} />} accent="amber" />
-        <MetricCard label="Reviews to complete" value={String(pendingCount)} foot={pendingCount ? "Based on active team members" : "You’re all caught up"} icon={<ClipboardCheck size={18} />} accent="plum" />
+        <MetricCard label="Reviews to complete" value={String(pendingCount)} foot={pendingCount ? "Based on active team members" : "You're all caught up"} icon={<ClipboardCheck size={18} />} accent="plum" />
       </section>
       <div className="dashboard-grid">
-        <section className="panel dashboard-panel"><div className="panel-toolbar"><div><h2>Review cycles</h2><p>Your team&apos;s review cadence</p></div><Link className="text-link" href="/cycles">All cycles <ArrowRight size={15} /></Link></div>
+        <section className="panel dashboard-panel"><div className="panel-toolbar"><div><h2>Review cycles</h2><p>Your team's review cadence</p></div><Link className="text-link" href="/cycles">All cycles <ArrowRight size={15} /></Link></div>
           {cycles.length ? <div className="cycle-list cycle-list-compact">{cycles.slice(0, 4).map((cycle) => <div className="cycle-row" key={cycle.id}><div className="cycle-icon"><CalendarDays size={17} /></div><div className="cycle-info"><h3>{cycle.name}</h3><p>{formatDate(cycle.starts_on)} — {formatDate(cycle.ends_on)}</p></div><span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Draft" ? "status-pending" : "status-muted"}`}><i />{cycle.status}</span></div>)}</div> : <EmptyState title="Start with a review cycle" copy="Choose a review window to help feedback happen regularly." action={<Link href="/cycles" className="text-link">Create a cycle <ArrowRight size={15} /></Link>} />}
         </section>
         <section className="panel dashboard-panel"><div className="panel-toolbar"><div><h2>Latest feedback</h2><p>Recent employee assessments</p></div><Link className="text-link" href="/assessments">View history <ArrowRight size={15} /></Link></div>
@@ -229,5 +316,69 @@ function CycleEditor({ onCancel, onSubmit }: { onCancel: () => void; onSubmit: (
 }
 
 function AssessmentEditor({ employees, cycles, onCancel, onSubmit }: { employees: Employee[]; cycles: Cycle[]; onCancel: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
-  return <section className="panel editor-panel"><div className="panel-toolbar"><div><p className="eyebrow">REVIEW RECORD</p><h2>Write an assessment</h2><p>Keep feedback specific, constructive, and human.</p></div><button className="icon-button" type="button" aria-label="Close form" onClick={onCancel}><X size={18} /></button></div>{employees.length && cycles.length ? <form className="data-form" onSubmit={onSubmit}><label className="field field-wide"><span>Employee</span><select name="employee_id" required defaultValue=""><option value="" disabled>Select an employee</option>{employees.filter((employee) => employee.status === "Active").map((employee) => <option key={employee.id} value={employee.id}>{employee.full_name} · {employee.employee_code}</option>)}</select></label><label className="field field-wide"><span>Review cycle</span><select name="cycle_id" required defaultValue=""><option value="" disabled>Select a review cycle</option>{cycles.map((cycle) => <option key={cycle.id} value={cycle.id}>{cycle.name}</option>)}</select></label><label className="field"><span>Reviewer</span><input name="reviewer" maxLength={120} required placeholder="Your name" /></label><label className="field"><span>Overall score (0–100)</span><input name="overall_score" type="number" min="0" max="100" step="0.1" required placeholder="78" /></label><label className="field field-wide"><span>Feedback</span><textarea name="feedback" rows={4} maxLength={3000} placeholder="What went well? Where can they grow?" /></label><div className="form-actions"><button className="button button-outline" type="button" onClick={onCancel}>Cancel</button><button className="button button-primary" type="submit">Save assessment<ArrowRight size={16} /></button></div></form> : <EmptyState title="A little setup first" copy={employees.length ? "Create an active review cycle before writing an assessment." : "Add an employee before you can create an assessment."} action={<Link className="button button-outline button-sm" href={employees.length ? "/cycles" : "/employees"}>{employees.length ? "Go to review cycles" : "Go to employees"}<ArrowRight size={15} /></Link>} />}</section>;
+  return (
+    <section className="panel editor-panel">
+      <div className="panel-toolbar">
+        <div>
+          <p className="eyebrow">REVIEW RECORD</p>
+          <h2>Write an assessment</h2>
+          <p>Keep feedback specific, constructive, and human.</p>
+        </div>
+        <button className="icon-button" type="button" aria-label="Close form" onClick={onCancel}>
+          <X size={18} />
+        </button>
+      </div>
+      {employees.length && cycles.length ? (
+        <form className="data-form" onSubmit={onSubmit}>
+          <label className="field field-wide">
+            <span>Employee</span>
+            <select name="employee_id" required defaultValue="">
+              <option value="" disabled>Select an employee</option>
+              {employees.filter((employee) => employee.status === "Active").map((employee) => (
+                <option key={employee.id} value={employee.id}>
+                  {employee.full_name} · {employee.employee_code}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field field-wide">
+            <span>Review cycle</span>
+            <select name="cycle_id" required defaultValue="">
+              <option value="" disabled>Select a review cycle</option>
+              {cycles.map((cycle) => (
+                <option key={cycle.id} value={cycle.id}>{cycle.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span>Reviewer</span>
+            <input name="reviewer" maxLength={120} required placeholder="Your name" />
+          </label>
+          <label className="field">
+            <span>Overall score (0–100)</span>
+            <input name="overall_score" type="number" min="0" max="100" step="0.1" required placeholder="78" />
+          </label>
+          <label className="field field-wide">
+            <span>Feedback</span>
+            <textarea name="feedback" rows={4} maxLength={3000} placeholder="What went well? Where can they grow?" />
+          </label>
+          <div className="form-actions">
+            <button className="button button-outline" type="button" onClick={onCancel}>Cancel</button>
+            <button className="button button-primary" type="submit">Save assessment<ArrowRight size={16} /></button>
+          </div>
+        </form>
+      ) : (
+        <EmptyState
+          title="A little setup first"
+          copy={employees.length ? "Create an active review cycle before writing an assessment." : "Add an employee before you can create an assessment."}
+          action={
+            <Link className="button button-outline button-sm" href={employees.length ? "/cycles" : "/employees"}>
+              {employees.length ? "Set up a review cycle" : "Add your first employee"}
+              <ArrowRight size={15} />
+            </Link>
+          }
+        />
+      )}
+    </section>
+  );
 }

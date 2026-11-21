@@ -9,14 +9,17 @@
     "lint": "eslint ."
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.119.2",
     "bcrypt": "^5.1.1",
+    "better-sqlite3": "^11.2.1",
     "iron-session": "^8.0.0",
     "jose": "^5.9.0",
     "lucide-react": "^0.468.0",
     "next": "^16.0.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "sql.js": "^1.17.0",
+    "sqlite": "^5.1.1",
+    "sqlite3": "^5.1.7",
     "swr": "^2.3.0"
   },
   "devDependencies": {
