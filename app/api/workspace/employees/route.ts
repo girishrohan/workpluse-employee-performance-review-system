@@ -1,25 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { open, type Database } from 'sqlite';
-import sqlite3 from 'sqlite3';
-import { join, resolve } from 'path';
-import { randomUUID } from 'crypto';
-
-let dbInstance: Database | null = null;
-
-async function getDb(): Promise<Database> {
-  if (dbInstance) return dbInstance;
-  
-  const dbPath = process.env.DATABASE_PATH 
-    ? resolve(process.env.DATABASE_PATH)
-    : join(process.cwd(), 'data', 'workpulse.db');
-  
-  dbInstance = await open({
-    filename: dbPath,
-    driver: sqlite3.Database
-  });
-  
-  return dbInstance;
-}
+import { getDb, insertEmployee, type Database } from '@/lib/db/client';
+import { requireApiUser } from '@/lib/auth/api-guard';
+import { getDataScope, employeeScopeSql } from '@/lib/auth/scope';
 
 // Ensure employees table exists
 async function ensureTable(db: Database) {
@@ -30,9 +12,11 @@ async function ensureTable(db: Database) {
       employee_name TEXT NOT NULL,
       department TEXT NOT NULL,
       job_title TEXT NOT NULL,
+      experience_years REAL NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'Active',
       hire_date TEXT,
       email TEXT,
+      manager_employee_id TEXT,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
   `);
@@ -40,11 +24,17 @@ async function ensureTable(db: Database) {
 
 export async function GET(request: NextRequest) {
   try {
+    const auth = await requireApiUser(['admin', 'hr', 'employee']);
+    if (auth.response) return auth.response;
+
     const db = await getDb();
     await ensureTable(db);
-    
+
+    const scope = await getDataScope(auth.session);
+    const employeeScope = employeeScopeSql(scope);
+
     const employees = await db.all(`
-      SELECT 
+      SELECT
         employee_id as id,
         employee_code,
         employee_name as full_name,
@@ -55,9 +45,10 @@ export async function GET(request: NextRequest) {
         hire_date,
         created_at
       FROM employees
+      ${employeeScope.clause}
       ORDER BY created_at DESC
-    `);
-    
+    `, ...employeeScope.args);
+
     return NextResponse.json({ employees });
   } catch (error) {
     console.error('Get employees error:', error);
@@ -67,6 +58,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireApiUser(['admin', 'hr']);
+    if (auth.response) return auth.response;
+
     const db = await getDb();
     await ensureTable(db);
     
@@ -77,15 +71,23 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
     
-    const id = randomUUID();
-    const createdAt = new Date().toISOString();
-    
-    await db.run(`
-      INSERT INTO employees (employee_id, employee_code, employee_name, department, job_title, status, hire_date, email, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `, id, employee_code, full_name, department, job_title || 'Team Member', status || 'Active', hire_date, email, createdAt);
-    
-    const employee = await db.get('SELECT * FROM employees WHERE employee_id = ?', id);
+    const existing = await db.get(
+      'SELECT employee_id FROM employees WHERE employee_code = ?',
+      employee_code
+    );
+    if (existing) {
+      return NextResponse.json({ error: 'Employee code already exists' }, { status: 409 });
+    }
+
+    const employee = await insertEmployee(db, {
+      employee_code,
+      employee_name: full_name,
+      department,
+      job_title,
+      status: status || 'Active',
+      email,
+      hire_date,
+    });
     return NextResponse.json({ employee }, { status: 201 });
   } catch (error: any) {
     console.error('Create employee error:', error);
@@ -98,6 +100,9 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
+    const auth = await requireApiUser(['admin', 'hr']);
+    if (auth.response) return auth.response;
+
     const db = await getDb();
     await ensureTable(db);
     
@@ -124,6 +129,9 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    const auth = await requireApiUser(['admin', 'hr']);
+    if (auth.response) return auth.response;
+
     const db = await getDb();
     await ensureTable(db);
     

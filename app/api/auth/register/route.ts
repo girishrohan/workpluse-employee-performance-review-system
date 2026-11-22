@@ -1,69 +1,95 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createUser, getUserByEmail } from '@/lib/auth/user';
+import { createUser, getUserByEmail, countUsersWithRole } from '@/lib/auth/user';
 import { hashPassword, validatePasswordStrength } from '@/lib/auth/password';
 import { setSession } from '@/lib/auth/session';
+import { ensureSeededAccounts, getDb } from '@/lib/db/client';
+import { roleRedirect } from '@/lib/auth/roles';
 import type { SessionPayload, UserRole } from '@/lib/auth/types';
+
+function fail(error: string, code: string, status: number) {
+  return NextResponse.json({ error, code }, { status });
+}
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { email, password, name } = body;
+    // Keep canonical accounts correct before checking "is there an admin?".
+    // A self-service workspace-owner signup is only allowed on a fresh install
+    // where no administrator exists at all.
+    try {
+      await ensureSeededAccounts(await getDb());
+    } catch (seedError) {
+      console.error('[Register API] Database unavailable during sign-up:', seedError);
+      return fail(
+        'We can\'t reach the account database right now. Please try again in a moment.',
+        'DATABASE_UNAVAILABLE',
+        503
+      );
+    }
+
+    let body: any;
+    try {
+      body = await request.json();
+    } catch {
+      return fail('The sign-up request was malformed. Please try again.', 'INVALID_JSON', 400);
+    }
+
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+    const name = typeof body?.name === 'string' ? body.name.trim() : '';
+    const requestedRole = typeof body?.role === 'string' ? body.role.trim() : 'employee';
 
     if (!email || !password || !name) {
-      return NextResponse.json(
-        { error: 'Email, password, and name are required' },
-        { status: 400 }
-      );
+      return fail('Email, password, and name are required', 'MISSING_FIELDS', 400);
     }
 
-    // Validate email format
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email)) {
-      return NextResponse.json(
-        { error: 'Please enter a valid email address' },
-        { status: 400 }
-      );
+      return fail('Please enter a valid email address', 'INVALID_EMAIL', 400);
     }
 
-    // Validate password strength
     const passwordValidation = validatePasswordStrength(password);
     if (!passwordValidation.valid) {
-      return NextResponse.json(
-        { error: passwordValidation.message },
-        { status: 400 }
+      return fail(passwordValidation.message ?? 'Choose a stronger password.', 'WEAK_PASSWORD', 400);
+    }
+
+    // HR accounts are assigned by an administrator; only "employee" and the
+    // first-run "admin" bootstrap can be requested from the public form.
+    if (requestedRole !== 'employee' && requestedRole !== 'admin') {
+      return fail(
+        'Choose either a team member account or, on a fresh install, a workspace owner account.',
+        'INVALID_ROLE',
+        400
       );
     }
 
-    // Check if user already exists
-    const existingUser = await getUserByEmail(email.toLowerCase());
-    if (existingUser) {
-      return NextResponse.json(
-        { error: 'An account with this email already exists' },
-        { status: 409 }
-      );
+    let role: UserRole = 'employee';
+    if (requestedRole === 'admin') {
+      const adminCount = await countUsersWithRole('admin');
+      if (adminCount > 0) {
+        return fail(
+          'This workspace already has an administrator. Ask them to create your account, or sign in instead.',
+          'ADMIN_ALREADY_EXISTS',
+          409
+        );
+      }
+      role = 'admin';
     }
 
-    // Hash password
-    const passwordHash = await hashPassword(password);
+    if (await getUserByEmail(email)) {
+      return fail('An account with this email already exists', 'EMAIL_IN_USE', 409);
+    }
 
-    // Determine role: admin@workpulse.local gets admin, others get employee
-    const role: UserRole = email.toLowerCase() === 'admin@workpulse.local' ? 'admin' : 'employee';
+    const user = await createUser(email, await hashPassword(password), role, name);
 
-    // Create user
-    const user = await createUser(email.toLowerCase(), passwordHash, role, name.trim());
-
-    // Create session payload
     const sessionPayload: SessionPayload = {
       userId: user.id,
       email: user.email,
       role: user.role,
       fullName: user.full_name,
-      employeeCode: user.employee_code,
+      employeeCode: user.employee_code ?? null,
       iat: Math.floor(Date.now() / 1000),
       exp: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
     };
-
-    // Set session cookie
     await setSession(sessionPayload);
 
     return NextResponse.json(
@@ -75,20 +101,20 @@ export async function POST(request: NextRequest) {
           full_name: user.full_name,
           employee_code: user.employee_code,
         },
+        role: user.role,
+        redirectUrl: roleRedirect(user.role),
       },
       { status: 201 }
     );
   } catch (error) {
     console.error('Registration error:', error);
     if (error instanceof Error && error.message.includes('already exists')) {
-      return NextResponse.json(
-        { error: 'An account with this email already exists' },
-        { status: 409 }
-      );
+      return fail('An account with this email already exists', 'EMAIL_IN_USE', 409);
     }
-    return NextResponse.json(
-      { error: 'An error occurred during registration' },
-      { status: 500 }
+    return fail(
+      'We couldn\'t create your account. Please check your details and try again.',
+      'UNEXPECTED_ERROR',
+      500
     );
   }
 }

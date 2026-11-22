@@ -1,91 +1,122 @@
 import { NextRequest, NextResponse } from 'next/server';
-import bcrypt from 'bcrypt';
-import { getUserByEmail, seedDefaultAdmin } from '@/lib/auth/user';
+import { getUserByEmail } from '@/lib/auth/user';
+import { verifyPassword } from '@/lib/auth/password';
 import { createToken } from '@/lib/auth/jwt';
 import { setSession } from '@/lib/auth/session';
+import { getDb, ensureSeededAccounts } from '@/lib/db/client';
+import { isUserRole, roleRedirect } from '@/lib/auth/roles';
 import type { SessionPayload } from '@/lib/auth/types';
+
+function errorResponse(message: string, code: string, status: number) {
+  return NextResponse.json({ error: message, code }, { status });
+}
 
 export async function POST(request: NextRequest) {
   try {
-    // 1. Automatic Database Auto-Migration & Admin Seeding Check
+    // 1. Auto-migrate the schema and make sure all seeded accounts exist with
+    //    valid hashes. This also repairs stale legacy hashes so HR/Employee
+    //    can sign in with the documented credentials.
     try {
-      await seedDefaultAdmin();
+      await ensureSeededAccounts(await getDb());
     } catch (seedError) {
       console.error('[Auth API] Database connection or auto-seeding error during login:', seedError);
-      return NextResponse.json(
-        { error: 'Database service is currently unavailable. Please try again.' },
-        { status: 500 }
+      return errorResponse(
+        'The account database is unavailable right now. Please try again in a moment.',
+        'DATABASE_UNAVAILABLE',
+        503
       );
     }
 
-    // 2. Parse and validate request body
+    // 2. Parse and validate the request body.
     let body: any;
     try {
       body = await request.json();
     } catch (parseError) {
       console.error('[Auth API] Failed to parse JSON request body:', parseError);
-      return NextResponse.json(
-        { error: 'Invalid JSON request format.' },
-        { status: 400 }
+      return errorResponse(
+        'The sign-in request was malformed. Please try again.',
+        'INVALID_JSON',
+        400
       );
     }
 
-    const { email, password } = body ?? {};
+    const email = typeof body?.email === 'string' ? body.email.trim() : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
 
-    if (!email || typeof email !== 'string' || !password || typeof password !== 'string') {
-      console.error('[Auth API] Validation failed: missing email or password');
-      return NextResponse.json(
-        { error: 'Email and password are required' },
-        { status: 400 }
+    if (!email || !password) {
+      return errorResponse(
+        'Enter both your email address and password.',
+        'MISSING_FIELDS',
+        400
       );
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = email.toLowerCase();
 
-    // 3. Retrieve user from SQLite database
+    // 3. Retrieve the account.
     let user;
     try {
       user = await getUserByEmail(normalizedEmail);
     } catch (dbError) {
       console.error(`[Auth API] Database query error fetching user (${normalizedEmail}):`, dbError);
-      return NextResponse.json(
-        { error: 'Database error occurred while fetching user.' },
-        { status: 500 }
+      return errorResponse(
+        'We could not reach the account database. Please try again in a moment.',
+        'DATABASE_UNAVAILABLE',
+        503
       );
     }
 
     if (!user) {
-      console.error(`[Auth API] Login failed: User not found for email: ${normalizedEmail}`);
-      return NextResponse.json(
-        { error: 'Invalid email or password' },
-        { status: 401 }
+      console.warn(`[Auth API] Login failed: no account found for ${normalizedEmail}`);
+      return errorResponse(
+        'No account was found for that email address. Check the spelling or ask your administrator to invite you.',
+        'ACCOUNT_NOT_FOUND',
+        404
       );
     }
 
-    // 4. Safely verify submitted password against seeded password_hash using bcrypt.compare
+    // 4. Reject inactive or half-configured accounts with a clear reason.
+    if (user.is_active === 0) {
+      console.warn(`[Auth API] Login blocked: inactive account ${normalizedEmail}`);
+      return errorResponse(
+        'This account is inactive. Ask a workspace administrator to reactivate it.',
+        'ACCOUNT_INACTIVE',
+        403
+      );
+    }
+
+    if (!user.password_hash || !isUserRole(user.role)) {
+      console.error(`[Auth API] Login blocked: account ${normalizedEmail} is not configured`);
+      return errorResponse(
+        'This account has not finished setup. Ask an administrator to reset its password.',
+        'ACCOUNT_NOT_CONFIGURED',
+        403
+      );
+    }
+
+    // 5. Verify the submitted password.
     let isPasswordValid = false;
     try {
-      if (!user.password_hash) {
-        throw new Error('User record missing password_hash');
-      }
-      isPasswordValid = await bcrypt.compare(password, user.password_hash);
+      isPasswordValid = await verifyPassword(password, user.password_hash);
     } catch (bcryptError) {
-      console.error(`[Auth API] Bcrypt comparison error for user (${normalizedEmail}):`, bcryptError);
-      return NextResponse.json(
-        { error: 'Authentication service error during password verification.' },
-        { status: 500 }
+      console.error(`[Auth API] Password verification error for ${normalizedEmail}:`, bcryptError);
+      return errorResponse(
+        'We could not verify your password right now. Please try again.',
+        'AUTH_SERVICE_ERROR',
+        500
       );
     }
 
     if (!isPasswordValid) {
-      console.error(`[Auth API] Login failed: Password mismatch for user: ${normalizedEmail}`);
-      return NextResponse.json(
-        { error: 'Invalid email or password' },
-        { status: 401 }
+      console.warn(`[Auth API] Login failed: password mismatch for ${normalizedEmail}`);
+      return errorResponse(
+        'That email and password do not match. Check your credentials and try again.',
+        'INVALID_CREDENTIALS',
+        401
       );
     }
 
-    // 5. Construct session payload
+    // 6. Build and sign the session.
     const nowInSeconds = Math.floor(Date.now() / 1000);
     const sessionPayload: SessionPayload = {
       userId: String(user.id),
@@ -97,30 +128,37 @@ export async function POST(request: NextRequest) {
       exp: nowInSeconds + 24 * 60 * 60, // 24 hours
     };
 
-    // 6. Sign JWT token
-    const secret = process.env.AUTH_SECRET || 'workpulse-super-secret-jwt-key-minimum-32-chars!';
     let token: string;
     try {
-      token = await createToken(sessionPayload, secret);
+      token = await createToken(sessionPayload);
     } catch (jwtError) {
       console.error('[Auth API] JWT signing error during login:', jwtError);
-      return NextResponse.json(
-        { error: 'Failed to generate session token.' },
-        { status: 500 }
+      return errorResponse(
+        'We could not create your session. Please try again.',
+        'SESSION_ERROR',
+        500
       );
     }
 
-    // Persist session in cookie store helper
+    // Persist through the cookie helper when available. The explicit cookie
+    // below is still the source of truth for the response.
     try {
       await setSession(sessionPayload);
     } catch (sessionError) {
       console.warn('[Auth API] setSession warning (non-fatal):', sessionError);
     }
 
-    // 7. Prepare response with signed session cookie and redirectUrl
+    const redirectUrl = roleRedirect(user.role);
     const response = NextResponse.json({
       success: true,
-      redirectUrl: '/dashboard',
+      redirectUrl,
+      role: user.role,
+      user: {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        full_name: user.full_name,
+      },
     });
 
     response.cookies.set('workpulse_session', token, {
@@ -131,13 +169,16 @@ export async function POST(request: NextRequest) {
       maxAge: 60 * 60 * 24, // 24 hours
     });
 
-    console.log(`[Auth API] Successfully authenticated: ${normalizedEmail} (Role: ${user.role})`);
+    console.log(
+      `[Auth API] Successfully authenticated: ${normalizedEmail} (Role: ${user.role})`
+    );
     return response;
   } catch (unhandledError) {
     console.error('[Auth API] Unexpected unhandled error in login route:', unhandledError);
-    return NextResponse.json(
-      { error: 'An unexpected error occurred during login' },
-      { status: 500 }
+    return errorResponse(
+      'An unexpected error occurred during login. Please try again.',
+      'UNEXPECTED_ERROR',
+      500
     );
   }
 }

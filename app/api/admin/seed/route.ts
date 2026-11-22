@@ -1,22 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
-import { getDb } from '@/lib/db/client';
-import { getSession } from '@/lib/auth/session';
+import { getDb, insertEmployee } from '@/lib/db/client';
+import { requireApiUser } from '@/lib/auth/api-guard';
 
 // Admin seed endpoint - restores sample data for dashboard
 // Only accessible by admin users (checked via custom session)
 export async function POST(request: NextRequest) {
   try {
-    // Verify user is authenticated via custom session
-    const session = await getSession();
-    if (!session) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-
-    // Verify user has admin role from session
-    if (session.role !== 'admin') {
-      return NextResponse.json({ error: 'Forbidden - Admin access required' }, { status: 403 });
-    }
+    // Fresh DB-backed admin check; a stale/deactivated admin cookie is rejected.
+    const auth = await requireApiUser(['admin']);
+    if (auth.response) return auth.response;
 
     // Execute seed operations
     const results = await seedDatabase();
@@ -95,14 +88,14 @@ async function seedDatabase() {
   ];
 
   for (const emp of demoEmployees) {
-    const id = randomUUID();
-    const existing = await db.get('SELECT employee_id FROM employees WHERE employee_code = ?', emp.employee_code);
-    if (!existing) {
-      await db.run(`
-        INSERT INTO employees (employee_id, employee_code, employee_name, department, job_title, status, hire_date)
-        VALUES (?, ?, ?, ?, ?, 'Active', ?)
-      `, id, emp.employee_code, emp.employee_name, emp.department, emp.job_title, emp.hire_date);
-    }
+    await insertEmployee(db, {
+      employee_code: emp.employee_code,
+      employee_name: emp.employee_name,
+      department: emp.department,
+      job_title: emp.job_title,
+      status: 'Active',
+      hire_date: emp.hire_date,
+    });
   }
   results.employees = 'ok';
 

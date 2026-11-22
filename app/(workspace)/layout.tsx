@@ -1,11 +1,8 @@
-import { redirect } from "next/navigation";
 import { WorkspaceShell } from "@/components/workspace-shell";
-import { getSession } from "@/lib/auth/session";
+import { requireSession } from "@/lib/auth/dal";
 
 export default async function WorkspaceLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  const session = await getSession();
-
-  if (!session) redirect("/auth/login");
+  const session = await requireSession();
 
   return (
     <WorkspaceShell
@@ -13,6 +10,7 @@ export default async function WorkspaceLayout({ children }: Readonly<{ children:
       userId={session.userId}
       role={session.role}
       fullName={session.fullName}
+      employeeCode={session.employeeCode}
     >
       {children}
     </WorkspaceShell>

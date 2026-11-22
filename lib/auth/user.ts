@@ -11,6 +11,7 @@ function rowToUser(row: any): User {
     role: row.role,
     full_name: row.full_name,
     employee_code: row.employee_code ?? null,
+    is_active: row.is_active === undefined || row.is_active === null ? 1 : Number(row.is_active),
     created_at: row.created_at,
     updated_at: row.updated_at ?? row.created_at,
   };
@@ -80,22 +81,27 @@ export async function getUserByEmail(email: string): Promise<User | null> {
   return dbUser ? rowToUser(dbUser) : null;
 }
 
+export async function countUsersWithRole(role: UserRole): Promise<number> {
+  const db = await getDb();
+  const row = await db.get<{ count: number }>(
+    'SELECT COUNT(*) AS count FROM users WHERE role = ?',
+    role
+  );
+  return Number(row?.count ?? 0);
+}
+
 export async function getUserById(id: string): Promise<User | null> {
   const db = await getDb();
-  const dbUser = await db.get<any>(
-    'SELECT * FROM users WHERE id = ? OR CAST(user_id AS TEXT) = ?',
-    id,
-    id
-  );
+  // Auto-migration guarantees every row has an `id` column populated.
+  const dbUser = await db.get<any>('SELECT * FROM users WHERE id = ?', id);
   return dbUser ? rowToUser(dbUser) : null;
 }
 
 export async function updateUserRole(userId: string, role: UserRole): Promise<void> {
   const db = await getDb();
   await db.run(
-    'UPDATE users SET role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? OR CAST(user_id AS TEXT) = ?',
+    'UPDATE users SET role = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
     role,
-    userId,
     userId
   );
 }
@@ -108,9 +114,17 @@ export async function updateUser(
   const fields = Object.keys(data).map((key) => `${key} = ?`).join(', ');
   const values = Object.values(data);
   await db.run(
-    `UPDATE users SET ${fields}, updated_at = CURRENT_TIMESTAMP WHERE id = ? OR CAST(user_id AS TEXT) = ?`,
+    `UPDATE users SET ${fields}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
     ...values,
-    userId,
+    userId
+  );
+}
+
+export async function updateUserPassword(userId: string, passwordHash: string): Promise<void> {
+  const db = await getDb();
+  await db.run(
+    'UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+    passwordHash,
     userId
   );
 }

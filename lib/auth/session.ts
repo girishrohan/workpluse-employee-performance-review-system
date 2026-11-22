@@ -1,20 +1,17 @@
 import { cookies } from 'next/headers';
 import { createToken, verifyToken } from './jwt';
+import { getAuthSecret } from './secret';
+import { SESSION_COOKIE, SESSION_MAX_AGE } from './constants';
 import type { SessionPayload } from './types';
 
-const COOKIE_NAME = 'workpulse_session';
-const DEFAULT_SECRET = 'workpulse-super-secret-jwt-key-minimum-32-chars!';
-
-function getSecret(): string {
-  return process.env.AUTH_SECRET || DEFAULT_SECRET;
-}
+export { SESSION_COOKIE } from './constants';
 
 export async function getSession(): Promise<SessionPayload | null> {
   try {
     const cookieStore = await cookies();
-    const token = cookieStore.get(COOKIE_NAME)?.value;
+    const token = cookieStore.get(SESSION_COOKIE)?.value;
     if (!token) return null;
-    return await verifyToken(token, getSecret());
+    return await verifyToken(token, getAuthSecret());
   } catch (error: any) {
     if (error?.digest === 'DYNAMIC_SERVER_USAGE') {
       throw error;
@@ -26,20 +23,19 @@ export async function getSession(): Promise<SessionPayload | null> {
 
 export async function setSession(payload: SessionPayload): Promise<void> {
   const cookieStore = await cookies();
-  const secret = getSecret();
-  const token = await createToken(payload, secret);
-  cookieStore.set(COOKIE_NAME, token, {
+  const token = await createToken(payload, getAuthSecret());
+  cookieStore.set(SESSION_COOKIE, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: '/',
-    maxAge: 60 * 60 * 24, // 24 hours
+    maxAge: SESSION_MAX_AGE,
   });
 }
 
 export async function clearSession(): Promise<void> {
   const cookieStore = await cookies();
-  cookieStore.delete(COOKIE_NAME);
+  cookieStore.delete(SESSION_COOKIE);
 }
 
 export async function updateSession(payload: Partial<SessionPayload>): Promise<void> {

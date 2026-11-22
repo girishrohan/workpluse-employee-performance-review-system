@@ -1,24 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { open, type Database } from 'sqlite';
-import sqlite3 from 'sqlite3';
-import { join, resolve } from 'path';
-
-let dbInstance: Database | null = null;
-
-async function getDb(): Promise<Database> {
-  if (dbInstance) return dbInstance;
-  
-  const dbPath = process.env.DATABASE_PATH 
-    ? resolve(process.env.DATABASE_PATH)
-    : join(process.cwd(), 'data', 'workpulse.db');
-  
-  dbInstance = await open({
-    filename: dbPath,
-    driver: sqlite3.Database
-  });
-  
-  return dbInstance;
-}
+import { getDb } from '@/lib/db/client';
 
 export async function PUT(request: NextRequest) {
   try {

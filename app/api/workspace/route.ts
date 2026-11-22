@@ -1,24 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { open, type Database } from 'sqlite';
-import sqlite3 from 'sqlite3';
-import { join, resolve } from 'path';
 import { randomUUID } from 'crypto';
+import { getDb, insertEmployee, type Database } from '@/lib/db/client';
+import { requireApiUser } from '@/lib/auth/api-guard';
+import { getDataScope, employeeScopeSql } from '@/lib/auth/scope';
 
-let dbInstance: Database | null = null;
+/**
+ * Normalize a date-like database value into a valid date string or null.
+ * - Accepts `YYYY-MM-DD` date-only strings and full ISO timestamps.
+ * - Returns null for missing, empty, or unparseable values so the client
+ *   never receives a malformed date that would throw "Invalid time value".
+ */
+function safeDate(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
 
-async function getDb(): Promise<Database> {
-  if (dbInstance) return dbInstance;
-  
-  const dbPath = process.env.DATABASE_PATH 
-    ? resolve(process.env.DATABASE_PATH)
-    : join(process.cwd(), 'data', 'workpulse.db');
-  
-  dbInstance = await open({
-    filename: dbPath,
-    driver: sqlite3.Database
-  });
-  
-  return dbInstance;
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+    ? new Date(`${raw}T00:00:00Z`)
+    : new Date(raw);
+
+  return Number.isNaN(parsed.getTime()) ? null : raw;
 }
 
 // Transform database employee to UI format
@@ -31,8 +32,8 @@ function transformEmployee(row: any): any {
     department: row.department,
     job_title: row.designation ?? row.job_title,
     status: row.status ?? 'Active',
-    hire_date: row.hire_date ?? row.joining_date,
-    created_at: row.created_at
+    hire_date: safeDate(row.hire_date ?? row.joining_date),
+    created_at: safeDate(row.created_at)
   };
 }
 
@@ -41,10 +42,10 @@ function transformCycle(row: any): any {
   return {
     id: row.period_id?.toString() ?? row.id,
     name: row.name,
-    starts_on: row.start_date ?? row.starts_on,
-    ends_on: row.end_date ?? row.ends_on,
+    starts_on: safeDate(row.start_date ?? row.starts_on),
+    ends_on: safeDate(row.end_date ?? row.ends_on),
     status: row.status ?? 'Active',
-    created_at: row.created_at
+    created_at: safeDate(row.created_at)
   };
 }
 
@@ -57,13 +58,17 @@ function transformAssessment(row: any): any {
     reviewer: row.reviewer,
     overall_score: row.overall_score,
     feedback: row.comments ?? row.feedback,
-    created_at: row.created_at
+    created_at: safeDate(row.created_at)
   };
 }
 
 export async function GET(request: NextRequest) {
   try {
+    const auth = await requireApiUser(['admin', 'hr', 'employee']);
+    if (auth.response) return auth.response;
+
     const db = await getDb();
+    const scope = await getDataScope(auth.session);
     const searchParams = request.nextUrl.searchParams;
     const type = searchParams.get('type') || 'all';
 
@@ -71,30 +76,33 @@ export async function GET(request: NextRequest) {
     let cycles: any[] = [];
     let assessments: any[] = [];
 
-    // Get employees from correct table and transform
+    // Employees see only their own record (and direct reports), never the
+    // whole organisation directory.
     if (type === 'all' || type === 'employees') {
-      const rows = await db.all(`
-        SELECT * FROM employees 
-        ORDER BY created_at DESC
-      `);
+      const employeeScope = employeeScopeSql(scope);
+      const rows = await db.all(
+        `SELECT * FROM employees ${employeeScope.clause} ORDER BY created_at DESC`,
+        ...employeeScope.args
+      );
       employees = rows.map(transformEmployee);
     }
 
-    // Get cycles from performance_periods and transform
+    // Review cycles are workspace-wide reference data and safe for all roles.
     if (type === 'all' || type === 'cycles') {
       const rows = await db.all(`
-        SELECT * FROM performance_periods 
+        SELECT * FROM performance_periods
         ORDER BY start_date DESC
       `);
       cycles = rows.map(transformCycle);
     }
 
-    // Get assessments and transform
+    // Assessments are private: employees may only read their own reviews.
     if (type === 'all' || type === 'assessments') {
-      const rows = await db.all(`
-        SELECT * FROM assessments 
-        ORDER BY created_at DESC
-      `);
+      const assessmentScope = employeeScopeSql(scope);
+      const rows = await db.all(
+        `SELECT * FROM assessments ${assessmentScope.clause} ORDER BY created_at DESC`,
+        ...assessmentScope.args
+      );
       assessments = rows.map(transformAssessment);
     }
 
@@ -107,13 +115,22 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireApiUser(['admin', 'hr']);
+    if (auth.response) return auth.response;
+
     const body = await request.json();
     const { action, data, ...rest } = body;
-    
+
     const db = await getDb();
-    
-    // Seed action
+
+    // Seed action is destructive/system-level: admin only.
     if (action === 'seed') {
+      if (auth.session.role !== 'admin') {
+        return NextResponse.json(
+          { error: 'Only administrators can restore sample data.', code: 'FORBIDDEN' },
+          { status: 403 }
+        );
+      }
       return seedDatabase(db);
     }
     
@@ -124,16 +141,24 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
       }
       
-      const id = randomUUID();
-      const createdAt = new Date().toISOString();
-      
-      await db.run(`
-        INSERT INTO employees (employee_id, employee_code, employee_name, department, job_title, status, hire_date, email, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `, id, employee_code, full_name, department, job_title || 'Team Member', status || 'Active', hire_date, email, createdAt);
-      
-      const employee = await db.get('SELECT * FROM employees WHERE employee_id = ?', id);
-      return NextResponse.json({ employee });
+      const existing = await db.get(
+        'SELECT employee_id FROM employees WHERE employee_code = ?',
+        employee_code
+      );
+      if (existing) {
+        return NextResponse.json({ error: 'Employee code already exists' }, { status: 409 });
+      }
+
+      const employee = await insertEmployee(db, {
+        employee_code,
+        employee_name: full_name,
+        department,
+        job_title,
+        status: status || 'Active',
+        email,
+        hire_date,
+      });
+      return NextResponse.json({ employee }, { status: 201 });
     }
     
     // Create cycle
@@ -186,6 +211,9 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
+    const auth = await requireApiUser(['admin', 'hr']);
+    if (auth.response) return auth.response;
+
     const db = await getDb();
     const body = await request.json();
     const { type, id, ...rest } = body;
@@ -262,6 +290,9 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    const auth = await requireApiUser(['admin', 'hr']);
+    if (auth.response) return auth.response;
+
     const db = await getDb();
     const { searchParams } = new URL(request.url);
     const type = searchParams.get('type');
@@ -346,10 +377,14 @@ async function seedDatabase(db: Database) {
   ];
 
   for (const emp of demoEmployees) {
-    await db.run(`
-      INSERT OR IGNORE INTO employees (employee_id, employee_code, employee_name, department, job_title, status, hire_date)
-      VALUES (?, ?, ?, ?, ?, 'Active', ?)
-    `, randomUUID(), emp.employee_code, emp.employee_name, emp.department, emp.job_title, emp.hire_date);
+    await insertEmployee(db, {
+      employee_code: emp.employee_code,
+      employee_name: emp.employee_name,
+      department: emp.department,
+      job_title: emp.job_title,
+      status: 'Active',
+      hire_date: emp.hire_date,
+    });
   }
 
   // Insert demo review cycles

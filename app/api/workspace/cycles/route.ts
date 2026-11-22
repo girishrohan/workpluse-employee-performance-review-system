@@ -1,25 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { open, type Database } from 'sqlite';
-import sqlite3 from 'sqlite3';
-import { join, resolve } from 'path';
 import { randomUUID } from 'crypto';
-
-let dbInstance: Database | null = null;
-
-async function getDb(): Promise<Database> {
-  if (dbInstance) return dbInstance;
-  
-  const dbPath = process.env.DATABASE_PATH 
-    ? resolve(process.env.DATABASE_PATH)
-    : join(process.cwd(), 'data', 'workpulse.db');
-  
-  dbInstance = await open({
-    filename: dbPath,
-    driver: sqlite3.Database
-  });
-  
-  return dbInstance;
-}
+import { getDb, type Database } from '@/lib/db/client';
+import { requireApiUser } from '@/lib/auth/api-guard';
 
 // Ensure performance_periods table exists
 async function ensureTable(db: Database) {
@@ -37,6 +19,9 @@ async function ensureTable(db: Database) {
 
 export async function GET(request: NextRequest) {
   try {
+    const auth = await requireApiUser(['admin', 'hr', 'employee']);
+    if (auth.response) return auth.response;
+
     const db = await getDb();
     await ensureTable(db);
     
@@ -61,6 +46,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const auth = await requireApiUser(['admin', 'hr']);
+    if (auth.response) return auth.response;
+
     const db = await getDb();
     await ensureTable(db);
     
@@ -89,6 +77,9 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
+    const auth = await requireApiUser(['admin', 'hr']);
+    if (auth.response) return auth.response;
+
     const db = await getDb();
     await ensureTable(db);
     
@@ -139,6 +130,9 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    const auth = await requireApiUser(['admin', 'hr']);
+    if (auth.response) return auth.response;
+
     const db = await getDb();
     await ensureTable(db);
     

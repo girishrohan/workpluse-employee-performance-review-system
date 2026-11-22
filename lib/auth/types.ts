@@ -7,6 +7,7 @@ export interface User {
   role: UserRole;
   full_name: string;
   employee_code: string | null;
+  is_active?: number;
   created_at: string;
   updated_at: string;
 }

@@ -1,4 +1,6 @@
 import { SignJWT, jwtVerify } from 'jose';
+import { getAuthSecret } from './secret';
+import { SESSION_COOKIE } from './constants';
 import type { SessionPayload } from './types';
 
 const ALGORITHM = 'HS256';
@@ -8,20 +10,18 @@ function getSecretKey(secret: string): Uint8Array {
   return new TextEncoder().encode(secret);
 }
 
-export async function createToken(payload: SessionPayload, secret: string): Promise<string> {
+export async function createToken(payload: SessionPayload, secret: string = getAuthSecret()): Promise<string> {
   const key = getSecretKey(secret);
-  const token = await new SignJWT({ ...payload })
+  return new SignJWT({ ...payload })
     .setProtectedHeader({ alg: ALGORITHM })
     .setIssuedAt()
     .setExpirationTime(TOKEN_EXPIRY)
     .sign(key);
-  return token;
 }
 
-export async function verifyToken(token: string, secret: string): Promise<SessionPayload | null> {
+export async function verifyToken(token: string, secret: string = getAuthSecret()): Promise<SessionPayload | null> {
   try {
-    const key = getSecretKey(secret);
-    const { payload } = await jwtVerify(token, key, {
+    const { payload } = await jwtVerify(token, getSecretKey(secret), {
       algorithms: [ALGORITHM],
     });
     return payload as unknown as SessionPayload;
@@ -32,8 +32,8 @@ export async function verifyToken(token: string, secret: string): Promise<Sessio
 
 export function extractTokenFromCookie(cookieHeader: string | null): string | null {
   if (!cookieHeader) return null;
-  const cookies = cookieHeader.split(';').map(c => c.trim());
-  const sessionCookie = cookies.find(c => c.startsWith('workpulse_session='));
+  const cookies = cookieHeader.split(';').map((c) => c.trim());
+  const sessionCookie = cookies.find((c) => c.startsWith(`${SESSION_COOKIE}=`));
   if (!sessionCookie) return null;
-  return sessionCookie.split('=')[1];
+  return sessionCookie.slice(SESSION_COOKIE.length + 1);
 }

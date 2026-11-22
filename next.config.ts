@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ['sqlite', 'sqlite3', 'bcrypt'],
+  serverExternalPackages: ['@libsql/client', 'libsql'],
   async headers() {
     return [
       {
