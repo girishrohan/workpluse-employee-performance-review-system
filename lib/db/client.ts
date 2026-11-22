@@ -14,8 +14,8 @@ import { randomUUID } from 'crypto';
  *  - positional `?` params are passed as an array (`args`)
  *  - result rows come from `execute().rows`
  *
- * No native module is compiled at install time (no node-gyp, no Python/distutils),
- * which is what broke the Vercel build with better-sqlite3.
+ * No native module is compiled at install time, so Vercel installs succeed
+ * without Python or native build-tool requirements.
  */
 export type SqlParam = InValue | undefined | null;
 

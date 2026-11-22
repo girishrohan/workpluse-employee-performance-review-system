@@ -1,16 +1,16 @@
 # WorkPulse — Database & Deployment Guide
 
 WorkPulse uses **libSQL / Turso** through `@libsql/client` for persistence and
-`bcryptjs` (pure JavaScript) for password hashing. **No native modules are
-compiled at install time** — this is what fixes the Vercel `better-sqlite3`
-build failure (`node-gyp` / Python `distutils` errors).
+`bcryptjs` (pure JavaScript) for password hashing. The dependency graph contains
+**no native SQLite addon and no install-time compilation step**, so Vercel builds
+do not require Python or native build tools.
 
 | Concern            | Before                         | After                          |
 | ------------------ | ------------------------------ | ------------------------------ |
-| Database driver    | `better-sqlite3`, `sqlite3`    | `@libsql/client` (prebuilt)    |
-| Password hashing   | `bcrypt` (native)              | `bcryptjs` (pure JS)           |
+| Database driver    | Native SQLite addons           | `@libsql/client` (prebuilt)    |
+| Password hashing   | Native bcrypt                  | `bcryptjs` (pure JS)           |
 | Production storage | Local SQLite file (ephemeral)  | Turso hosted libSQL (durable)  |
-| Install scripts    | `node-gyp` rebuilds            | None                           |
+| Install scripts    | Native rebuilds                | None                           |
 
 ---
 
@@ -105,7 +105,7 @@ git push
 Vercel detects the `nextjs` framework (see `vercel.json`) and runs:
 
 ```
-npm install   # no node-gyp, no better-sqlite3
+npm install   # no native compilation
 next build    # already verified to compile cleanly
 ```
 
@@ -223,8 +223,8 @@ direct-URL redirects, and explicit sign-up roles.
 | `TURSO_DATABASE_URL is not configured` | Add the env vars in Vercel and redeploy. |
 | Login returns 500 | Ensure `AUTH_SECRET` is set and the same across environments. |
 | `LibsqlError: ... 401` | Regenerate the Turso token and update `TURSO_AUTH_TOKEN`. |
-| Build still mentions `better-sqlite3` | Delete `node_modules` and `package-lock.json`, then `npm install` and commit the fresh lockfile. |
+| Build still mentions a native SQLite driver | Delete `node_modules` and `package-lock.json`, then run `npm install` and commit the fresh lockfile. |
 
-> Legacy root-level diagnostic scripts (`check-db.js`, `check-db.mjs`,
-> `check-schema.js`, `check-schema2.js`) still reference the old drivers. They
-> are not part of the Next.js build; delete or rewrite them if you use them.
+No native SQLite diagnostic scripts remain in the repository. Use the
+`@libsql/client`-based helpers in `lib/db/client.ts` and `npm run test:rbac`
+for verification.

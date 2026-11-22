@@ -61,7 +61,7 @@ Create SQLite database with todos table.
   <name>Initialize SQLite database</name>
   <files>src/db.ts</files>
   <action>
-    Create SQLite connection using better-sqlite3.
+    Create libSQL connection using @libsql/client.
     Create todos table with: id, title, completed, created_at.
   </action>
   <verify>node -e "require('./src/db')" exits without error</verify>
