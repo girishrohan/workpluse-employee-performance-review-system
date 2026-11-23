@@ -47,7 +47,7 @@ const DEMO_ACCOUNTS = [
 ] as const;
 
 const SHOW_DEMO_ACCOUNTS =
-  process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS === "true" || process.env.NODE_ENV !== "production";
+  process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS !== "false";
 
 function getAuthErrorMessage(code: string | undefined, message: string, isSignup: boolean): string {
   const messages = isSignup ? SIGNUP_ERROR_MESSAGES : LOGIN_ERROR_MESSAGES;

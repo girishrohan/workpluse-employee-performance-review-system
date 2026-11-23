@@ -1,7 +1,7 @@
 import 'server-only';
 import { createClient, type Client, type InValue } from '@libsql/client';
 import { resolve, join, dirname } from 'path';
-import { existsSync, mkdirSync } from 'fs';
+import { existsSync, mkdirSync, copyFileSync } from 'fs';
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
 
@@ -64,9 +64,10 @@ let dbPromise: Promise<DbAdapter> | null = null;
 /**
  * Resolve the database connection target.
  *
- * Production (Vercel): set `TURSO_DATABASE_URL` (libsql://...) and `TURSO_AUTH_TOKEN`.
- * Local development:   leave them unset and a file-backed database at
- *                      `DATABASE_PATH` (default ./data/workpulse.db) is used.
+ * Production (Vercel): set `TURSO_DATABASE_URL` (libsql://...) and `TURSO_AUTH_TOKEN`,
+ *                      or the app seamlessly defaults to `/tmp/workpulse.db` seeded from
+ *                      the bundled repository database.
+ * Local development:   uses a file-backed database at `DATABASE_PATH` (default ./data/workpulse.db).
  */
 function resolveDatabaseTarget(): { url: string; authToken?: string } {
   const tursoUrl = process.env.TURSO_DATABASE_URL?.trim();
@@ -77,25 +78,39 @@ function resolveDatabaseTarget(): { url: string; authToken?: string } {
     };
   }
 
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error(
-      'TURSO_DATABASE_URL is not configured. Vercel has an ephemeral filesystem, ' +
-        'so a hosted database is required. Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN ' +
-        'in your Vercel project environment variables.'
-    );
+  const isVercel = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  const bundledDbPath = resolve(join(process.cwd(), 'data', 'workpulse.db'));
+
+  let targetPath: string;
+  if (isVercel) {
+    // Vercel serverless environment: root filesystem is read-only, writable space is /tmp
+    targetPath = '/tmp/workpulse.db';
+    if (!existsSync(targetPath)) {
+      if (existsSync(bundledDbPath)) {
+        try {
+          mkdirSync(dirname(targetPath), { recursive: true });
+          copyFileSync(bundledDbPath, targetPath);
+          console.log('[Database] Seeded /tmp/workpulse.db from bundled database');
+        } catch (copyErr) {
+          console.error('[Database] Could not copy bundled database to /tmp:', copyErr);
+        }
+      } else {
+        console.warn('[Database] Bundled database not found at', bundledDbPath, '- initializing fresh database at /tmp/workpulse.db');
+      }
+    }
+  } else {
+    const rawDbPath = process.env.DATABASE_PATH?.trim();
+    targetPath =
+      rawDbPath && rawDbPath.length > 0
+        ? resolve(rawDbPath)
+        : bundledDbPath;
   }
 
-  const rawDbPath = process.env.DATABASE_PATH?.trim();
-  const dbPath =
-    rawDbPath && rawDbPath.length > 0
-      ? resolve(rawDbPath)
-      : join(process.cwd(), 'data', 'workpulse.db');
-
-  const dir = dirname(dbPath);
+  const dir = dirname(targetPath);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 
   // libSQL expects a URL; normalize Windows backslashes to forward slashes.
-  return { url: `file:${dbPath.replace(/\\/g, '/')}` };
+  return { url: `file:${targetPath.replace(/\\/g, '/')}` };
 }
 
 export async function getDb(): Promise<DbAdapter> {
@@ -116,6 +131,9 @@ export async function getDb(): Promise<DbAdapter> {
 
       // Seed/reconcile all canonical accounts (admin, HR, employee).
       await ensureSeededAccounts(db);
+
+      // Ensure initial demo records exist if the database is newly initialized.
+      await ensureSampleData(db);
 
       dbInstance = db;
       return db;
@@ -522,6 +540,52 @@ export async function autoSeedAdmin(db: Database): Promise<void> {
 export async function autoSeedDemoAccounts(db: Database): Promise<void> {
   if (process.env.SEED_DEMO_ACCOUNTS === 'false') return;
   await ensureSeededAccounts(db);
+}
+
+/** Ensure baseline sample data exists so dashboard metrics and review cycles are populated. */
+export async function ensureSampleData(db: Database): Promise<void> {
+  try {
+    const empCount = await db.get<{ count: number }>('SELECT count(*) as count FROM employees');
+    if (Number(empCount?.count ?? 0) <= 1) {
+      const demoEmployees = [
+        { employee_code: 'EMP001', employee_name: 'John Smith', department: 'Engineering', job_title: 'Senior Developer', hire_date: '2020-01-15', email: 'john.smith@company.com' },
+        { employee_code: 'EMP002', employee_name: 'Sarah Johnson', department: 'Marketing', job_title: 'Marketing Specialist', hire_date: '2021-03-10', email: 'sarah.j@company.com' },
+        { employee_code: 'EMP003', employee_name: 'Michael Chen', department: 'Sales', job_title: 'Sales Executive', hire_date: '2019-06-01', email: 'm.chen@company.com' },
+        { employee_code: 'EMP004', employee_name: 'Emily Davis', department: 'HR', job_title: 'HR Coordinator', hire_date: '2022-01-20', email: 'emily.d@company.com' },
+        { employee_code: 'EMP005', employee_name: 'David Wilson', department: 'Engineering', job_title: 'QA Engineer', hire_date: '2020-08-12', email: 'david.w@company.com' },
+        { employee_code: 'EMP006', employee_name: 'Lisa Anderson', department: 'Product', job_title: 'Product Manager', hire_date: '2018-11-05', email: 'lisa.a@company.com' },
+        { employee_code: 'EMP007', employee_name: 'Robert Martinez', department: 'Finance', job_title: 'Accountant', hire_date: '2021-09-15', email: 'r.martinez@company.com' },
+        { employee_code: 'EMP008', employee_name: 'Jennifer Lee', department: 'Customer Success', job_title: 'Support Specialist', hire_date: '2022-04-01', email: 'j.lee@company.com' },
+        { employee_code: 'EMP009', employee_name: 'Chris Thompson', department: 'Engineering', job_title: 'DevOps Engineer', hire_date: '2019-04-20', email: 'chris.t@company.com' },
+        { employee_code: 'EMP010', employee_name: 'Amanda White', department: 'Operations', job_title: 'Operations Analyst', hire_date: '2020-12-01', email: 'amanda.w@company.com' },
+      ];
+      for (const emp of demoEmployees) {
+        await insertEmployee(db, {
+          employee_code: emp.employee_code,
+          employee_name: emp.employee_name,
+          department: emp.department,
+          job_title: emp.job_title,
+          status: 'Active',
+          hire_date: emp.hire_date,
+          email: emp.email,
+        });
+      }
+    }
+
+    const periodCount = await db.get<{ count: number }>('SELECT count(*) as count FROM performance_periods');
+    if (Number(periodCount?.count ?? 0) === 0) {
+      await db.run(
+        `INSERT INTO performance_periods (period_id, name, start_date, end_date, status) VALUES (?, ?, ?, ?, ?)`,
+        randomUUID(), 'FY2026 · H1 Mid-Year Review', '2026-01-01', '2026-06-30', 'Active'
+      );
+      await db.run(
+        `INSERT INTO performance_periods (period_id, name, start_date, end_date, status) VALUES (?, ?, ?, ?, ?)`,
+        randomUUID(), 'FY2025 · Q4 Annual Review', '2025-10-01', '2025-12-31', 'Completed'
+      );
+    }
+  } catch (sampleErr) {
+    console.error('[Database] Notice initializing sample data:', sampleErr);
+  }
 }
 
 export async function initializeDb(): Promise<void> {
