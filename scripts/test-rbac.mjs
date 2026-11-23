@@ -146,7 +146,7 @@ async function main() {
 
   const employeeSettingsPage = await request('/settings', { cookie: employee.cookie, redirect: 'manual' });
   const settingsLocation = employeeSettingsPage.headers.get('location') || '';
-  check('employee /settings → /profile', [307, 308].includes(employeeSettingsPage.status) && settingsLocation.includes('/profile'), `${employeeSettingsPage.status} ${settingsLocation}`);
+  check('employee /settings → 200 account settings', employeeSettingsPage.status === 200 && !settingsLocation, `${employeeSettingsPage.status} ${settingsLocation}`);
 
   console.log('\nSign-up roles');
   const suffix = Date.now().toString(36);

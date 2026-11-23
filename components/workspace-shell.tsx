@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   Activity,
   ArrowUpRight,
@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { WorkspaceUserProvider } from "@/components/workspace-user";
-import { ROLE_LABELS, canViewDirectory, canManageWorkspaceSettings } from "@/lib/auth/roles";
+import { ROLE_LABELS, canViewDirectory } from "@/lib/auth/roles";
 import type { UserRole } from "@/lib/auth/types";
 
 type NavItem = {
@@ -38,7 +38,7 @@ const navigation: NavItem[] = [
   { href: "/cycles", label: "Review cycles", icon: CalendarDays, roles: ALL_ROLES },
   { href: "/assessments", label: "Assessments", icon: ClipboardCheck, roles: ALL_ROLES },
   { href: "/profile", label: "My profile", icon: UserRound, roles: ALL_ROLES },
-  { href: "/settings", label: "Settings", icon: Cog, roles: PEOPLE_ROLES },
+  { href: "/settings", label: "Settings", icon: Cog, roles: ALL_ROLES },
 ];
 
 export function WorkspaceShell({
@@ -60,15 +60,71 @@ export function WorkspaceShell({
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const accountRef = useRef<HTMLDivElement>(null);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
 
   const navigationItems = navigation.filter((item) => item.roles.includes(role));
   const displayName = fullName?.trim() || email.split("@")[0];
+  const accountMenuId = "workspace-account-menu";
+  const accountTriggerId = "workspace-account-trigger";
+
+  useEffect(() => {
+    if (!accountOpen) return;
+
+    function handlePointerDown(event: PointerEvent) {
+      if (accountRef.current && !accountRef.current.contains(event.target as Node)) {
+        setAccountOpen(false);
+      }
+    }
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setAccountOpen(false);
+    }
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [accountOpen]);
+
+  useEffect(() => {
+    if (!accountOpen) return;
+    accountMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [accountOpen]);
+
+  function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+
+    const items = Array.from(
+      accountMenuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []
+    );
+    if (items.length === 0) return;
+
+    event.preventDefault();
+    const currentIndex = items.indexOf(document.activeElement as HTMLElement);
+    const nextIndex =
+      currentIndex === -1
+        ? 0
+        : event.key === "ArrowDown"
+          ? (currentIndex + 1) % items.length
+          : (currentIndex - 1 + items.length) % items.length;
+    items[nextIndex]?.focus();
+  }
+
+  function closeNavigation() {
+    setMenuOpen(false);
+    setAccountOpen(false);
+  }
 
   async function signOut() {
+    setSigningOut(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } catch {
-      // Ignore network errors during logout.
+      // Always send the browser to the login page, even if logout timed out.
     }
     router.replace("/auth/login");
     router.refresh();
@@ -113,38 +169,85 @@ export function WorkspaceShell({
             <span className="note-icon"><Activity size={16} /></span>
             <div><strong>Keep growing</strong><span>Small steps make lasting progress.</span></div>
           </div>
-          <button
-            className="profile-button"
-            type="button"
-            onClick={() => setAccountOpen(!accountOpen)}
-            aria-expanded={accountOpen}
-          >
-            <span className="profile-avatar">{displayName.slice(0, 1).toUpperCase()}</span>
-            <span className="profile-copy">
-              <strong>{displayName}</strong>
-              <small>{email}</small>
-            </span>
-            <ChevronDown size={16} aria-hidden="true" />
-          </button>
-          {accountOpen && (
-            <div className="profile-menu">
-              <Link href="/profile" onClick={() => setAccountOpen(false)}>
-                <UserRound size={16} aria-hidden="true" /> My profile
-              </Link>
-              {canManageWorkspaceSettings(role) && (
-                <Link href="/settings" onClick={() => setAccountOpen(false)}>
-                  <Cog size={16} aria-hidden="true" /> Workspace settings
+
+          <div className="account-control" ref={accountRef}>
+            <button
+              id={accountTriggerId}
+              className="profile-button"
+              type="button"
+              onClick={() => setAccountOpen((open) => !open)}
+              aria-haspopup="menu"
+              aria-controls={accountMenuId}
+              aria-expanded={accountOpen}
+            >
+              <span className="profile-avatar">{displayName.slice(0, 1).toUpperCase()}</span>
+              <span className="profile-copy">
+                <strong>{displayName}</strong>
+                <small>{email}</small>
+              </span>
+              <span className={`role-badge role-${role}`}>{ROLE_LABELS[role]}</span>
+              <ChevronDown size={15} aria-hidden="true" />
+            </button>
+
+            {accountOpen && (
+              <div
+                id={accountMenuId}
+                className="profile-menu"
+                role="menu"
+                aria-labelledby={accountTriggerId}
+                ref={accountMenuRef}
+                onKeyDown={handleMenuKeyDown}
+              >
+                <div className="account-menu-identity">
+                  <span className="profile-avatar">{displayName.slice(0, 1).toUpperCase()}</span>
+                  <div>
+                    <strong>{displayName}</strong>
+                    <span>{email}</span>
+                    <small>
+                      <span className={`role-badge role-${role}`}>{ROLE_LABELS[role]}</span>
+                      {employeeCode && <em>{employeeCode}</em>}
+                    </small>
+                  </div>
+                </div>
+                <div className="account-menu-divider" />
+                <p className="account-menu-label">YOUR ACCOUNT</p>
+                <Link href="/profile" role="menuitem" onClick={closeNavigation}>
+                  <UserRound size={16} aria-hidden="true" />
+                  <span>
+                    <strong>My profile</strong>
+                    <small>Identity and feedback summary</small>
+                  </span>
                 </Link>
-              )}
-              <button type="button" onClick={signOut}>
-                <LogOut size={16} aria-hidden="true" /> Sign out
-              </button>
-            </div>
-          )}
-          {employeeCode && <span className="sr-only">Linked employee code: {employeeCode}</span>}
+                <Link href="/settings" role="menuitem" onClick={closeNavigation}>
+                  <Cog size={16} aria-hidden="true" />
+                  <span>
+                    <strong>Settings</strong>
+                    <small>Security and preferences</small>
+                  </span>
+                </Link>
+                <div className="account-menu-divider" />
+                <button
+                  className="account-signout"
+                  type="button"
+                  role="menuitem"
+                  onClick={signOut}
+                  disabled={signingOut}
+                >
+                  <LogOut size={16} aria-hidden="true" />
+                  {signingOut ? "Signing out…" : "Sign out"}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </aside>
-      <div className="mobile-menu-backdrop" aria-label="Close menu" onClick={() => setMenuOpen(false)} />
+      {menuOpen && (
+        <div
+          className="mobile-menu-backdrop"
+          aria-label="Close menu"
+          onClick={() => setMenuOpen(false)}
+        />
+      )}
       <div className="main-column">
         <header className="topbar">
           <button
@@ -166,7 +269,7 @@ export function WorkspaceShell({
             <button className="icon-button" type="button" aria-label="Notifications" title="Notifications are coming soon">
               <Bell size={18} />
             </button>
-            <Link className="help-link" href="/profile">Account <ArrowUpRight size={14} /></Link>
+            <Link className="help-link" href="/settings">Settings <ArrowUpRight size={14} /></Link>
           </div>
         </header>
         <main className="workspace-main">

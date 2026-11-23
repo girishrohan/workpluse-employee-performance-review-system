@@ -44,11 +44,9 @@ async function readSession(request: NextRequest): Promise<ProxyUser | null> {
   }
 }
 
-function forbiddenRedirect(request: NextRequest, role: UserRole, pathname: string) {
+function forbiddenRedirect(request: NextRequest, role: UserRole) {
   const url = request.nextUrl.clone();
-  // Employees do not have a workspace-settings page; send them to their own
-  // account page instead of the general dashboard.
-  url.pathname = pathname === '/settings' && role === 'employee' ? '/profile' : roleRedirect(role);
+  url.pathname = roleRedirect(role);
   url.search = '';
   url.searchParams.set('error', 'FORBIDDEN');
   url.searchParams.set(
@@ -79,7 +77,7 @@ export async function proxy(request: NextRequest) {
   }
 
   if (allowedRoles && user && !allowedRoles.includes(user.role)) {
-    return forbiddenRedirect(request, user.role, pathname);
+    return forbiddenRedirect(request, user.role);
   }
 
   if ((pathname === '/auth/login' || pathname === '/auth/sign-up') && user) {

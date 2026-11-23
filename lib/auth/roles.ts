@@ -51,7 +51,7 @@ export const PROTECTED_ROUTES: ReadonlyArray<{ prefix: string; roles: readonly U
   { prefix: '/employees', roles: ['admin', 'hr'] },
   { prefix: '/cycles', roles: ROLES },
   { prefix: '/assessments', roles: ROLES },
-  { prefix: '/settings', roles: ['admin', 'hr'] },
+  { prefix: '/settings', roles: ROLES },
   { prefix: '/profile', roles: ROLES },
 ];
 

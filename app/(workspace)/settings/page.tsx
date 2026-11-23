@@ -1,17 +1,15 @@
 import { SettingsView } from "@/components/settings-view";
 import { requirePageRole } from "@/lib/auth/dal";
+import { ROLES } from "@/lib/auth/roles";
 
 export default async function SettingsPage() {
-  const session = await requirePageRole(["admin", "hr"]);
+  const session = await requirePageRole(ROLES);
 
   return (
     <SettingsView
-      mode="settings"
       userId={session.userId}
       email={session.email}
-      fullName={session.fullName}
       role={session.role}
-      employeeCode={session.employeeCode}
     />
   );
 }
