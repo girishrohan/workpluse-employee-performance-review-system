@@ -2,10 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getUserByEmail } from '@/lib/auth/user';
 import { verifyPassword } from '@/lib/auth/password';
 import { createToken } from '@/lib/auth/jwt';
-import { setSession } from '@/lib/auth/session';
+import { buildSessionPayload, setSession } from '@/lib/auth/session';
 import { getDb, ensureSeededAccounts } from '@/lib/db/client';
 import { isUserRole, roleRedirect } from '@/lib/auth/roles';
-import type { SessionPayload } from '@/lib/auth/types';
 
 function errorResponse(message: string, code: string, status: number) {
   return NextResponse.json({ error: message, code }, { status });
@@ -116,17 +115,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 6. Build and sign the session.
-    const nowInSeconds = Math.floor(Date.now() / 1000);
-    const sessionPayload: SessionPayload = {
-      userId: String(user.id),
-      email: user.email,
-      role: user.role,
-      fullName: user.full_name,
-      employeeCode: user.employee_code ?? null,
-      iat: nowInSeconds,
-      exp: nowInSeconds + 24 * 60 * 60, // 24 hours
-    };
+    // 6. Build and sign the session, including the password version so a
+    //    reset can invalidate this cookie on every device.
+    const sessionPayload = buildSessionPayload(user);
 
     let token: string;
     try {

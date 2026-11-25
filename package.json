@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test:rbac": "node scripts/test-rbac.mjs"
+    "test:rbac": "node scripts/test-rbac.mjs",
+    "test:password-reset": "node scripts/test-password-reset.mjs"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
@@ -16,12 +17,14 @@
     "jose": "^5.9.0",
     "lucide-react": "^0.468.0",
     "next": "^16.0.0",
+    "nodemailer": "^10.6.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "swr": "^2.3.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "eslint": "^9.0.0",

@@ -33,6 +33,12 @@ export const verifySession = cache(async (): Promise<VerifiedSession | null> => 
     if (!user || Number(user.is_active ?? 1) === 0) return null;
     if (user.role !== session.role) return null;
 
+    // A password reset (or change) bumps this version, which rejects every
+    // session cookie issued before the change — including on other devices.
+    if (user.password_changed_at && session.passwordVersion !== user.password_changed_at) {
+      return null;
+    }
+
     return {
       userId: user.id,
       email: user.email,

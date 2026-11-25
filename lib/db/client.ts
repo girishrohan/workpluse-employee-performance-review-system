@@ -1,5 +1,5 @@
 import 'server-only';
-import { createClient, type Client, type InValue } from '@libsql/client';
+import { createClient, type Client, type InValue, type Transaction } from '@libsql/client';
 import { resolve, join, dirname } from 'path';
 import { existsSync, mkdirSync, copyFileSync } from 'fs';
 import bcrypt from 'bcryptjs';
@@ -19,8 +19,12 @@ import { randomUUID } from 'crypto';
  */
 export type SqlParam = InValue | undefined | null;
 
+type SqlExecutor = Pick<Client, 'execute' | 'executeMultiple'>;
+
 export class DbAdapter {
-  constructor(private readonly client: Client) {}
+  constructor(
+    private readonly client: SqlExecutor & Partial<Pick<Client, 'transaction'>>
+  ) {}
 
   private toArgs(params: any[]): InValue[] {
     return params.map((p) => {
@@ -52,6 +56,28 @@ export class DbAdapter {
   /** Execute one or more statements (used for multi-statement DDL). */
   async exec(sql: string): Promise<void> {
     await this.client.executeMultiple(sql);
+  }
+
+  /** Run several statements atomically in a single write transaction. */
+  async transaction<T>(work: (tx: DbAdapter) => Promise<T>): Promise<T> {
+    if (typeof this.client.transaction !== 'function') {
+      throw new Error('This database connection does not support transactions');
+    }
+    const tx: Transaction = await this.client.transaction('write');
+    try {
+      const result = await work(new DbAdapter(tx));
+      await tx.commit();
+      return result;
+    } catch (error) {
+      try {
+        await tx.rollback();
+      } catch {
+        // The original failure is more useful than a rollback failure.
+      }
+      throw error;
+    } finally {
+      tx.close();
+    }
   }
 }
 
@@ -159,6 +185,7 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
       full_name TEXT NOT NULL,
       employee_code TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
+      password_changed_at TEXT,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
@@ -196,6 +223,18 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
     if (!colNames.has('is_active')) {
       await db.run('ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1');
     }
+
+    if (!colNames.has('password_changed_at')) {
+      await db.run('ALTER TABLE users ADD COLUMN password_changed_at TEXT');
+    }
+
+    // Existing sessions do not carry a password version. Backfilling makes
+    // every pre-upgrade session stale, so users sign in once after deployment.
+    await db.run(
+      `UPDATE users
+          SET password_changed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+        WHERE password_changed_at IS NULL OR password_changed_at = ''`
+    );
   } catch (migErr) {
     console.error('[Database] Schema column migration notice:', migErr);
   }
@@ -281,6 +320,44 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
   `);
+
+  // 6. One-time password reset tokens. Only a SHA-256 hash is ever stored.
+  //    Older builds used a different schema (token_id/token). Rebuild it so
+  //    legacy raw tokens are discarded rather than carried forward.
+  try {
+    const resetColumns = await db.all<{ name: string }[]>('PRAGMA table_info(password_reset_tokens)');
+    const resetNames = new Set(resetColumns.map((column) => column.name));
+    const resetTable = await db.get<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'password_reset_tokens'"
+    );
+    const hasLegacyShape =
+      resetColumns.length > 0 &&
+      (!resetNames.has('id') ||
+        !resetNames.has('token_hash') ||
+        Boolean(resetTable?.sql?.includes('REFERENCES users')));
+    if (hasLegacyShape) {
+      await db.run('DROP TABLE password_reset_tokens');
+    }
+  } catch (migErr) {
+    console.error('[Database] password_reset_tokens migration notice:', migErr);
+  }
+
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  await db.run(
+    'CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_user_id ON password_reset_tokens(user_id)'
+  );
+  await db.run(
+    'CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_expires_at ON password_reset_tokens(expires_at)'
+  );
 }
 
 export interface NewEmployeeInput {
@@ -442,14 +519,16 @@ async function seedAccount(db: Database, account: SeededAccount): Promise<void> 
     const now = new Date().toISOString();
 
     await db.run(
-      `INSERT INTO users (id, email, password_hash, role, full_name, employee_code, is_active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      `INSERT INTO users
+         (id, email, password_hash, role, full_name, employee_code, is_active, password_changed_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
       randomUUID(),
       account.email.toLowerCase(),
       passwordHash,
       account.role,
       account.fullName,
       account.employeeCode ?? null,
+      now,
       now,
       now
     );

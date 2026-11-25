@@ -165,7 +165,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
     }
   }
 
-  function useDemoAccount(account: (typeof DEMO_ACCOUNTS)[number]) {
+  function fillDemoAccount(account: (typeof DEMO_ACCOUNTS)[number]) {
     setEmail(account.email);
     setPassword(account.password);
     setError("");
@@ -247,6 +247,11 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
                 </button>
               </span>
             </label>
+            {!isSignup && (
+              <div className="auth-forgot-row">
+                <Link href="/auth/forgot-password">Forgot password?</Link>
+              </div>
+            )}
             <button className="button button-primary button-full" type="submit" disabled={pending}>{pending ? "Please wait…" : isSignup ? "Create account" : "Sign in"}<ArrowRight size={17} aria-hidden="true" /></button>
           </form>
 
@@ -259,7 +264,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
                     key={account.email}
                     className="demo-account"
                     type="button"
-                    onClick={() => useDemoAccount(account)}
+                    onClick={() => fillDemoAccount(account)}
                   >
                     <strong>{account.label}</strong>
                     <span>{account.email}</span>

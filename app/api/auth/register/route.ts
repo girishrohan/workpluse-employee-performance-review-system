@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createUser, getUserByEmail, countUsersWithRole } from '@/lib/auth/user';
 import { hashPassword, validatePasswordStrength } from '@/lib/auth/password';
-import { setSession } from '@/lib/auth/session';
+import { buildSessionPayload, setSession } from '@/lib/auth/session';
 import { ensureSeededAccounts, getDb } from '@/lib/db/client';
 import { roleRedirect } from '@/lib/auth/roles';
-import type { SessionPayload, UserRole } from '@/lib/auth/types';
+import type { UserRole } from '@/lib/auth/types';
 
 function fail(error: string, code: string, status: number) {
   return NextResponse.json({ error, code }, { status });
@@ -81,15 +81,7 @@ export async function POST(request: NextRequest) {
 
     const user = await createUser(email, await hashPassword(password), role, name);
 
-    const sessionPayload: SessionPayload = {
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-      fullName: user.full_name,
-      employeeCode: user.employee_code ?? null,
-      iat: Math.floor(Date.now() / 1000),
-      exp: Math.floor(Date.now() / 1000) + 24 * 60 * 60,
-    };
+    const sessionPayload = buildSessionPayload(user);
     await setSession(sessionPayload);
 
     return NextResponse.json(

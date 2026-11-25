@@ -76,11 +76,23 @@ Copy the URL and token — you will add them as Vercel environment variables.
 
 In **Vercel → Project → Settings → Environment Variables**, add:
 
-| Name                 | Value                                   | Environments |
-| -------------------- | --------------------------------------- | ------------ |
-| `AUTH_SECRET`        | 32+ char random string                  | Production, Preview, Development |
-| `TURSO_DATABASE_URL` | `libsql://<db>-<org>.turso.io`          | Production, Preview, Development |
-| `TURSO_AUTH_TOKEN`   | token from `turso db tokens create`     | Production, Preview, Development |
+| Name                              | Value                                   | Environments |
+| --------------------------------- | --------------------------------------- | ------------ |
+| `AUTH_SECRET`                     | 32+ char random string                  | Production, Preview, Development |
+| `TURSO_DATABASE_URL`              | `libsql://<db>-<org>.turso.io`          | Production, Preview, Development |
+| `TURSO_AUTH_TOKEN`                | token from `turso db tokens create`     | Production, Preview, Development |
+| `APP_URL`                         | `https://<your-app>.vercel.app`         | Production, Preview |
+| `PASSWORD_RESET_EXPIRES_MINUTES`  | `30` (optional; 5–180)                  | Production, Preview, Development |
+| `SMTP_HOST`                       | SMTP hostname for reset emails           | Production, Preview |
+| `SMTP_PORT`                       | `587` (or `465` with implicit TLS)      | Production, Preview |
+| `SMTP_SECURE`                     | `false` or `true`                       | Production, Preview |
+| `SMTP_USER` / `SMTP_PASSWORD`     | SMTP credentials/app password            | Production, Preview |
+| `SMTP_FROM`                       | `WorkPulse <no-reply@your-domain.com>`  | Production, Preview |
+
+Password reset links use `APP_URL`, then `NEXT_PUBLIC_URL`, then `VERCEL_URL`.
+Without SMTP, development shows a preview token and logs the link to the server
+console; production never exposes the raw token in an API response. See
+[`PASSWORD_RESET.md`](./PASSWORD_RESET.md) for setup and test steps.
 
 Notes:
 

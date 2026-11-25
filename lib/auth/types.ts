@@ -8,6 +8,8 @@ export interface User {
   full_name: string;
   employee_code: string | null;
   is_active?: number;
+  /** Version marker used to invalidate sessions when the password changes. */
+  password_changed_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -18,6 +20,8 @@ export interface SessionPayload {
   role: UserRole;
   fullName: string;
   employeeCode: string | null;
+  /** Mirrors users.password_changed_at; old versions are rejected by the DAL. */
+  passwordVersion?: string | null;
   iat: number;
   exp: number;
 }

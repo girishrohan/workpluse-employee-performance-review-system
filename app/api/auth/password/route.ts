@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/auth/api-guard';
 import { getUserById, updateUserPassword } from '@/lib/auth/user';
 import { hashPassword, validatePasswordStrength, verifyPassword } from '@/lib/auth/password';
+import { buildSessionPayload, setSession } from '@/lib/auth/session';
 
 export async function POST(request: NextRequest) {
   const auth = await requireApiUser();
@@ -61,6 +62,13 @@ export async function POST(request: NextRequest) {
     }
 
     await updateUserPassword(session.userId, await hashPassword(newPassword));
+
+    // Keep the current device signed in with the new password version; all
+    // older sessions are rejected by the DAL.
+    const updatedUser = await getUserById(session.userId);
+    if (updatedUser) {
+      await setSession(buildSessionPayload(updatedUser));
+    }
 
     return NextResponse.json({ success: true });
   } catch (error) {

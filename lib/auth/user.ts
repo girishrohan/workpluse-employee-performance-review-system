@@ -12,6 +12,7 @@ function rowToUser(row: any): User {
     full_name: row.full_name,
     employee_code: row.employee_code ?? null,
     is_active: row.is_active === undefined || row.is_active === null ? 1 : Number(row.is_active),
+    password_changed_at: row.password_changed_at ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at ?? row.created_at,
   };
@@ -43,24 +44,27 @@ export async function createUser(
 
   if (colNames.has('id')) {
     await db.run(
-      `INSERT INTO users (id, email, password_hash, role, full_name, employee_code, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, NULL, ?, ?)`,
+      `INSERT INTO users
+         (id, email, password_hash, role, full_name, employee_code, password_changed_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
       userId,
       email.toLowerCase(),
       passwordHash,
       role,
       fullName,
       now,
+      now,
       now
     );
   } else {
     await db.run(
-      `INSERT INTO users (email, password_hash, role, full_name, created_at)
-       VALUES (?, ?, ?, ?, ?)`,
+      `INSERT INTO users (email, password_hash, role, full_name, password_changed_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
       email.toLowerCase(),
       passwordHash,
       role,
       fullName,
+      now,
       now
     );
   }
@@ -122,9 +126,14 @@ export async function updateUser(
 
 export async function updateUserPassword(userId: string, passwordHash: string): Promise<void> {
   const db = await getDb();
+  const now = new Date().toISOString();
   await db.run(
-    'UPDATE users SET password_hash = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+    `UPDATE users
+        SET password_hash = ?, password_changed_at = ?, updated_at = ?
+      WHERE id = ?`,
     passwordHash,
+    now,
+    now,
     userId
   );
 }
