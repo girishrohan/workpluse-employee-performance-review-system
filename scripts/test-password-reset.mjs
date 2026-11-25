@@ -1,15 +1,31 @@
 /**
  * End-to-end smoke test for the forgot/reset password flow.
  *
- * Requires a development server without SMTP configured, because the test
- * consumes the dev-only preview token returned by /api/auth/forgot-password.
+ * The API intentionally never returns the raw token. This test starts from a
+ * development server whose stdout/stderr are redirected to a log file, then
+ * reads the exact reset URL that requestPasswordReset() prints with console.log.
  *
- *   npm run dev -- -p 3000
- *   npm run test:password-reset
- *   BASE_URL=http://localhost:3100 npm run test:password-reset
+ *   PowerShell:
+ *     $env:BASE_URL = "http://localhost:3100"
+ *     $env:RESET_LOG_FILE = "$env:TEMP\workpulse-dev.log"
+ *     npm run dev -- -p 3100 *> $env:RESET_LOG_FILE
+ *     # in a second terminal, with the same RESET_LOG_FILE:
+ *     npm run test:password-reset
+ *
+ *   macOS/Linux:
+ *     export BASE_URL=http://localhost:3100
+ *     export RESET_LOG_FILE=/tmp/workpulse-dev.log
+ *     npm run dev -- -p 3100 > $RESET_LOG_FILE 2>&1
+ *     npm run test:password-reset
  */
 
+import { closeSync, openSync, readSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 const BASE_URL = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/+$/, '');
+const RESET_LOG_FILE = process.env.RESET_LOG_FILE || join(tmpdir(), 'workpulse-dev.log');
+const RESET_LINK_PATTERN = /(?:https?:\/\/)[^\s"<>]+[?&]token=([A-Za-z0-9_-]{20,})/g;
 const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const TEST_EMAIL = `reset-${suffix}@example.com`;
 const ORIGINAL_PASSWORD = 'OriginalPassword123!';
@@ -78,12 +94,58 @@ function reset(token, password, confirmPassword = password) {
   });
 }
 
-function previewToken(response) {
-  return typeof response.data?.preview?.token === 'string' ? response.data.preview.token : '';
+function logSize() {
+  try {
+    return statSync(RESET_LOG_FILE).size;
+  } catch {
+    return 0;
+  }
+}
+
+function tokensLoggedAfter(offset) {
+  const size = logSize();
+  if (size <= offset) return [];
+
+  const handle = openSync(RESET_LOG_FILE, 'r');
+  try {
+    const length = size - offset;
+    const buffer = Buffer.alloc(length);
+    let bytesRead = 0;
+    let position = offset;
+
+    while (bytesRead < length) {
+      const count = readSync(handle, buffer, bytesRead, length - bytesRead, position);
+      if (!count) break;
+      bytesRead += count;
+      position += count;
+    }
+
+    const text = buffer.subarray(0, bytesRead).toString('utf8');
+    return [...text.matchAll(RESET_LINK_PATTERN)].map((match) => match[1]);
+  } finally {
+    closeSync(handle);
+  }
+}
+
+async function waitForLoggedToken(offset) {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const tokens = tokensLoggedAfter(offset);
+    if (tokens.length > 0) return tokens[tokens.length - 1];
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return '';
+}
+
+async function forgotAndReadToken(email) {
+  const before = logSize();
+  const response = await forgot(email);
+  const token = await waitForLoggedToken(before);
+  return { response, token };
 }
 
 async function run() {
   console.log(`Password reset smoke test → ${BASE_URL}`);
+  console.log(`Console log: ${RESET_LOG_FILE}`);
   console.log(`Test account: ${TEST_EMAIL}\n`);
 
   const signup = await request('/api/auth/register', {
@@ -109,20 +171,27 @@ async function run() {
   const unknownForgot = await forgot(`missing-${suffix}@example.com`);
   check('unknown email returns neutral 200', unknownForgot.status === 200 && unknownForgot.data.success === true, JSON.stringify(unknownForgot.data));
 
-  const firstForgot = await forgot(TEST_EMAIL);
-  check('known email returns neutral 200', firstForgot.status === 200 && firstForgot.data.success === true, JSON.stringify(firstForgot.data));
+  const firstForgot = await forgotAndReadToken(TEST_EMAIL);
+  check('known email returns neutral 200', firstForgot.response.status === 200 && firstForgot.response.data.success === true, JSON.stringify(firstForgot.response.data));
   check(
     'forgot-password messages are identical',
-    unknownForgot.data.message === firstForgot.data.message,
-    `${unknownForgot.data.message} | ${firstForgot.data.message}`
+    unknownForgot.data.message === firstForgot.response.data.message,
+    `${unknownForgot.data.message} | ${firstForgot.response.data.message}`
   );
 
-  const firstToken = previewToken(firstForgot);
-  check('dev preview token returned', Boolean(firstToken), JSON.stringify(firstForgot.data));
+  const firstToken = firstForgot.token;
+  check('reset link printed to server console', Boolean(firstToken), `No token found in ${RESET_LOG_FILE}`);
   if (!firstToken) {
-    console.error('\nDev preview token unavailable. Ensure NODE_ENV !== production, SMTP_HOST is empty, and PASSWORD_RESET_DISABLE_PREVIEW is not true.');
+    console.error(
+      '\nStart the dev server with output redirected to RESET_LOG_FILE, then rerun this test.'
+    );
     return;
   }
+
+  const unexpectedFields = Object.keys(firstForgot.response.data).filter(
+    (key) => !['success', 'message'].includes(key)
+  );
+  check('forgot-password response has no token fields', unexpectedFields.length === 0, unexpectedFields.join(', '));
 
   const badToken = await reset('not-a-real-token', RESET_PASSWORD);
   check('invalid token rejected', badToken.status === 400 && badToken.data.code === 'INVALID_TOKEN', JSON.stringify(badToken.data));
@@ -146,13 +215,13 @@ async function run() {
   const reused = await reset(firstToken, ORIGINAL_PASSWORD);
   check('token cannot be reused', reused.status === 400 && reused.data.code === 'INVALID_TOKEN', JSON.stringify(reused.data));
 
-  const secondForgot = await forgot(TEST_EMAIL);
-  const secondToken = previewToken(secondForgot);
-  check('re-request after reset returns a new token', Boolean(secondToken) && secondToken !== firstToken);
+  const secondForgot = await forgotAndReadToken(TEST_EMAIL);
+  const secondToken = secondForgot.token;
+  check('re-request after reset prints a new link', Boolean(secondToken) && secondToken !== firstToken);
 
-  const thirdForgot = await forgot(TEST_EMAIL);
-  const thirdToken = previewToken(thirdForgot);
-  check('another request returns a different token', Boolean(thirdToken) && thirdToken !== secondToken);
+  const thirdForgot = await forgotAndReadToken(TEST_EMAIL);
+  const thirdToken = thirdForgot.token;
+  check('another request prints a different link', Boolean(thirdToken) && thirdToken !== secondToken);
 
   const priorTokenInvalidated = await reset(secondToken, ORIGINAL_PASSWORD);
   check(

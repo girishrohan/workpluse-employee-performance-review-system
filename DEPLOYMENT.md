@@ -82,17 +82,20 @@ In **Vercel → Project → Settings → Environment Variables**, add:
 | `TURSO_DATABASE_URL`              | `libsql://<db>-<org>.turso.io`          | Production, Preview, Development |
 | `TURSO_AUTH_TOKEN`                | token from `turso db tokens create`     | Production, Preview, Development |
 | `APP_URL`                         | `https://<your-app>.vercel.app`         | Production, Preview |
-| `PASSWORD_RESET_EXPIRES_MINUTES`  | `30` (optional; 5–180)                  | Production, Preview, Development |
-| `SMTP_HOST`                       | SMTP hostname for reset emails           | Production, Preview |
+| `PASSWORD_RESET_EXPIRES_MINUTES`  | `30` (optional; 15–30)                  | Production, Preview, Development |
+| `RESEND_API_KEY`                  | Resend API key for reset emails         | Production, Preview |
+| `RESEND_FROM`                     | Verified sender for Resend              | Production, Preview |
+| `SMTP_HOST`                       | SMTP hostname (alternative to Resend)    | Production, Preview |
 | `SMTP_PORT`                       | `587` (or `465` with implicit TLS)      | Production, Preview |
 | `SMTP_SECURE`                     | `false` or `true`                       | Production, Preview |
-| `SMTP_USER` / `SMTP_PASSWORD`     | SMTP credentials/app password            | Production, Preview |
+| `SMTP_USER` / `SMTP_PASS`         | SMTP credentials/app password            | Production, Preview |
 | `SMTP_FROM`                       | `WorkPulse <no-reply@your-domain.com>`  | Production, Preview |
 
-Password reset links use `APP_URL`, then `NEXT_PUBLIC_URL`, then `VERCEL_URL`.
-Without SMTP, development shows a preview token and logs the link to the server
-console; production never exposes the raw token in an API response. See
-[`PASSWORD_RESET.md`](./PASSWORD_RESET.md) for setup and test steps.
+`SMTP_PASSWORD` is also accepted as an alias for `SMTP_PASS`. If both Resend and
+SMTP are configured, Resend is used. Password reset links use `APP_URL`, then
+`NEXT_PUBLIC_URL`, then `VERCEL_URL`. Without a mailer, the exact link is printed
+to the server console; the API response is always generic and never exposes the
+raw token. See [`PASSWORD_RESET.md`](./PASSWORD_RESET.md) for setup and test steps.
 
 Notes:
 

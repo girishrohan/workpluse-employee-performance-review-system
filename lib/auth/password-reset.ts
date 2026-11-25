@@ -3,28 +3,23 @@ import { createHash, randomBytes, randomUUID } from 'crypto';
 import { getDb } from '../db/client';
 import { hashPassword, validatePasswordStrength } from './password';
 import { getUserByEmail } from './user';
-import { getAppUrl, isSmtpConfigured, sendPasswordResetEmail } from './mailer';
+import { getAppUrl, isMailConfigured, sendPasswordResetEmail } from './mailer';
 
 const DEFAULT_TTL_MINUTES = 30;
+const MIN_TTL_MINUTES = 15;
+const MAX_TTL_MINUTES = 30;
 
 function getTtlMinutes(): number {
   const parsed = Number.parseInt(process.env.PASSWORD_RESET_EXPIRES_MINUTES ?? '', 10);
   if (!Number.isFinite(parsed)) return DEFAULT_TTL_MINUTES;
-  return Math.min(180, Math.max(5, parsed));
+  return Math.min(MAX_TTL_MINUTES, Math.max(MIN_TTL_MINUTES, parsed));
 }
 
 export const PASSWORD_RESET_TTL_MINUTES = getTtlMinutes();
 
-export interface PasswordResetPreview {
-  token: string;
-  url: string;
-}
-
 export interface ForgotPasswordResult {
   /** Always true so callers never expose whether an account exists. */
   accepted: boolean;
-  /** Only populated in non-production local/dev environments without SMTP. */
-  preview?: PasswordResetPreview;
 }
 
 export type ResetPasswordResult =
@@ -47,13 +42,21 @@ function resetUrlFor(token: string, requestOrigin?: string): string {
   return url.toString();
 }
 
+function logResetLink(resetUrl: string): void {
+  console.log('\n[Password Reset] Reset link (copy this URL into your browser):');
+  console.log(resetUrl);
+  console.log(
+    `[Password Reset] This link expires in ${PASSWORD_RESET_TTL_MINUTES} minutes and can be used once.\n`
+  );
+}
+
 /**
  * Create a one-time reset token for a known, active account.
  *
- * The response is intentionally neutral: the same message, status and dev
- * preview shape is returned whether or not the email exists. The raw token is
- * only ever returned in non-production environments when SMTP is not
- * configured, which makes local end-to-end testing possible.
+ * The API response is intentionally neutral: the same message, status, and
+ * shape are returned whether or not the email exists. The raw token is never
+ * returned by the API. When running locally, or when no mailer is configured,
+ * the exact reset URL is printed to the server terminal with `console.log`.
  */
 export async function requestPasswordReset(
   emailInput: string,
@@ -63,7 +66,8 @@ export async function requestPasswordReset(
   const rawToken = createResetToken();
   const tokenHash = hashResetToken(rawToken);
   const resetUrl = resetUrlFor(rawToken, requestOrigin);
-  const smtpConfigured = isSmtpConfigured();
+  const mailerConfigured = isMailConfigured();
+  const shouldPrintLink = process.env.NODE_ENV !== 'production' || !mailerConfigured;
 
   let canDeliver = false;
   let recipient: { id: string; email: string } | null = null;
@@ -111,28 +115,22 @@ export async function requestPasswordReset(
   }
 
   if (recipient && canDeliver) {
-    if (smtpConfigured) {
+    if (mailerConfigured) {
       try {
-        await sendPasswordResetEmail(recipient.email, resetUrl);
+        await sendPasswordResetEmail(recipient.email, resetUrl, PASSWORD_RESET_TTL_MINUTES);
       } catch (error) {
         // Never turn a mail failure into a different API response; that would
         // reveal that the submitted address exists.
         console.error('[Password Reset] Could not deliver reset email:', error);
       }
-    } else {
-      console.info('[Password Reset] Local/dev reset link:', resetUrl);
+    }
+
+    if (shouldPrintLink) {
+      logResetLink(resetUrl);
     }
   }
 
-  const previewEnabled =
-    process.env.NODE_ENV !== 'production' &&
-    !smtpConfigured &&
-    process.env.PASSWORD_RESET_DISABLE_PREVIEW !== 'true';
-
-  return {
-    accepted: true,
-    ...(previewEnabled ? { preview: { token: rawToken, url: resetUrl } } : {}),
-  };
+  return { accepted: true };
 }
 
 /**

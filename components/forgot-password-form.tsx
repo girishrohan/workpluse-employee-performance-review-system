@@ -4,11 +4,6 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { AlertCircle, ArrowRight, CheckCircle2, Mail } from "lucide-react";
 
-interface DevPreview {
-  token: string;
-  url: string;
-}
-
 const ERROR_MESSAGES: Record<string, string> = {
   MISSING_FIELDS: "Enter your email address.",
   INVALID_JSON: "The reset request was malformed. Please try again.",
@@ -21,14 +16,12 @@ export function ForgotPasswordForm() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const [preview, setPreview] = useState<DevPreview | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setPending(true);
     setError("");
     setMessage("");
-    setPreview(null);
 
     try {
       const response = await fetch("/api/auth/forgot-password", {
@@ -49,11 +42,8 @@ export function ForgotPasswordForm() {
 
       setMessage(
         data.message ||
-          "If an account exists for that email address, a password reset link has been sent."
+          "If an account exists with that email, we have sent a reset link."
       );
-      if (data.preview?.token && data.preview?.url) {
-        setPreview({ token: data.preview.token, url: data.preview.url });
-      }
     } catch {
       setError("We couldn't reach the reset service. Check your connection and try again.");
     } finally {
@@ -92,6 +82,11 @@ export function ForgotPasswordForm() {
               <span>{message}</span>
             </div>
           )}
+          {message && process.env.NODE_ENV !== "production" && (
+            <p className="auth-legal">
+              Local development: copy the reset URL printed in the server terminal.
+            </p>
+          )}
 
           <form className="auth-form" onSubmit={handleSubmit}>
             <label className="field">
@@ -116,19 +111,10 @@ export function ForgotPasswordForm() {
             </button>
           </form>
 
-          {preview && (
-            <div className="dev-preview" role="note">
-              <strong>Local development preview</strong>
-              <p>No mail service is configured, so this link was generated for local testing.</p>
-              <code>{preview.token}</code>
-              <Link href={preview.url}>Open reset link</Link>
-            </div>
-          )}
-
           <p className="auth-switch">
             Remembered your password? <Link href="/auth/login">Back to sign in</Link>
           </p>
-          <p className="auth-legal">Reset links expire in 30 minutes and can only be used once.</p>
+          <p className="auth-legal">Reset links expire in 15–30 minutes and can only be used once.</p>
         </div>
       </section>
     </main>

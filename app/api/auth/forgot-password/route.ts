@@ -1,11 +1,17 @@
-import { NextRequest, NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
 import { requestPasswordReset } from '@/lib/auth/password-reset';
 
-const NEUTRAL_MESSAGE =
-  'If an account exists for that email address, a password reset link has been sent. Check your inbox and spam folder.';
+export const runtime = 'nodejs';
+
+const NEUTRAL_MESSAGE = 'If an account exists with that email, we have sent a reset link.';
+const NO_STORE = { 'Cache-Control': 'no-store' };
+
+function neutralResponse() {
+  return Response.json({ success: true, message: NEUTRAL_MESSAGE }, { headers: NO_STORE });
+}
 
 function fail(message: string, code: string, status: number) {
-  return NextResponse.json({ error: message, code }, { status });
+  return Response.json({ error: message, code }, { status, headers: NO_STORE });
 }
 
 export async function POST(request: NextRequest) {
@@ -26,16 +32,14 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await requestPasswordReset(email, request.nextUrl.origin);
-    return NextResponse.json({
-      success: true,
-      message: NEUTRAL_MESSAGE,
-      ...(result.preview ? { preview: result.preview } : {}),
-    });
+    // Origin is only used to build the emailed/console link. The response below
+    // is identical for existing and unknown addresses.
+    await requestPasswordReset(email, request.nextUrl.origin);
+    return neutralResponse();
   } catch (error) {
     // Preserve the neutral response even for unexpected failures; different
     // errors for existing vs missing accounts would enable enumeration.
     console.error('[Forgot Password API] Unexpected error:', error);
-    return NextResponse.json({ success: true, message: NEUTRAL_MESSAGE });
+    return neutralResponse();
   }
 }

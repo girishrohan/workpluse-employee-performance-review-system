@@ -179,7 +179,7 @@ export function ResetPasswordForm() {
           <p className="auth-switch">
             <Link href="/auth/login">Back to sign in</Link>
           </p>
-          <p className="auth-legal">Reset links expire in 30 minutes and can only be used once.</p>
+          <p className="auth-legal">Reset links expire in 15–30 minutes and can only be used once.</p>
         </div>
       </section>
     </main>
