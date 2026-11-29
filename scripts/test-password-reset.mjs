@@ -26,6 +26,7 @@ import { join } from 'node:path';
 const BASE_URL = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/+$/, '');
 const RESET_LOG_FILE = process.env.RESET_LOG_FILE || join(tmpdir(), 'workpulse-dev.log');
 const RESET_LINK_PATTERN = /(?:https?:\/\/)[^\s"<>]+[?&]token=([A-Za-z0-9_-]{20,})/g;
+const RESET_URL_PATTERN = /(?:https?:\/\/)[^\s"<>]+[?&]token=[A-Za-z0-9_-]{20,}/g;
 const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const TEST_EMAIL = `reset-${suffix}@example.com`;
 const ORIGINAL_PASSWORD = 'OriginalPassword123!';
@@ -102,9 +103,9 @@ function logSize() {
   }
 }
 
-function tokensLoggedAfter(offset) {
+function readLogAfter(offset) {
   const size = logSize();
-  if (size <= offset) return [];
+  if (size <= offset) return '';
 
   const handle = openSync(RESET_LOG_FILE, 'r');
   try {
@@ -120,11 +121,18 @@ function tokensLoggedAfter(offset) {
       position += count;
     }
 
-    const text = buffer.subarray(0, bytesRead).toString('utf8');
-    return [...text.matchAll(RESET_LINK_PATTERN)].map((match) => match[1]);
+    return buffer.subarray(0, bytesRead).toString('utf8');
   } finally {
     closeSync(handle);
   }
+}
+
+function tokensLoggedAfter(offset) {
+  return [...readLogAfter(offset).matchAll(RESET_LINK_PATTERN)].map((match) => match[1]);
+}
+
+function linksLoggedAfter(offset) {
+  return [...readLogAfter(offset).matchAll(RESET_URL_PATTERN)].map((match) => match[0]);
 }
 
 async function waitForLoggedToken(offset) {
@@ -140,7 +148,8 @@ async function forgotAndReadToken(email) {
   const before = logSize();
   const response = await forgot(email);
   const token = await waitForLoggedToken(before);
-  return { response, token };
+  const links = linksLoggedAfter(before);
+  return { response, token, link: links[links.length - 1] || '' };
 }
 
 async function run() {
@@ -181,6 +190,11 @@ async function run() {
 
   const firstToken = firstForgot.token;
   check('reset link printed to server console', Boolean(firstToken), `No token found in ${RESET_LOG_FILE}`);
+  check(
+    'reset link uses the request origin',
+    firstForgot.link.startsWith(`${BASE_URL}/auth/reset-password?`),
+    firstForgot.link
+  );
   if (!firstToken) {
     console.error(
       '\nStart the dev server with output redirected to RESET_LOG_FILE, then rerun this test.'

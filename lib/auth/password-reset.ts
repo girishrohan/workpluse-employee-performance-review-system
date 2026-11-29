@@ -3,7 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'crypto';
 import { getDb } from '../db/client';
 import { hashPassword, validatePasswordStrength } from './password';
 import { getUserByEmail } from './user';
-import { getAppUrl, isMailConfigured, sendPasswordResetEmail } from './mailer';
+import { getAppUrl, getMailProvider, sendPasswordResetEmail } from './mailer';
 
 const DEFAULT_TTL_MINUTES = 30;
 const MIN_TTL_MINUTES = 15;
@@ -66,7 +66,8 @@ export async function requestPasswordReset(
   const rawToken = createResetToken();
   const tokenHash = hashResetToken(rawToken);
   const resetUrl = resetUrlFor(rawToken, requestOrigin);
-  const mailerConfigured = isMailConfigured();
+  const provider = getMailProvider();
+  const mailerConfigured = provider !== 'none';
   const shouldPrintLink = process.env.NODE_ENV !== 'production' || !mailerConfigured;
 
   let canDeliver = false;
@@ -115,6 +116,12 @@ export async function requestPasswordReset(
   }
 
   if (recipient && canDeliver) {
+    if (!mailerConfigured) {
+      console.log(
+        '[Password Reset] No email provider configured (RESEND_API_KEY or SMTP_HOST missing). Using console fallback.'
+      );
+    }
+
     if (mailerConfigured) {
       try {
         await sendPasswordResetEmail(recipient.email, resetUrl, PASSWORD_RESET_TTL_MINUTES);

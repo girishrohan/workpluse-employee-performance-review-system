@@ -87,17 +87,41 @@ export function isMailConfigured(): boolean {
   return getMailProvider() !== 'none';
 }
 
-export function getAppUrl(requestOrigin?: string): string {
-  const candidates = [
-    process.env.APP_URL?.trim(),
-    process.env.NEXT_PUBLIC_URL?.trim(),
-    process.env.VERCEL_URL?.trim() ? `https://${process.env.VERCEL_URL.trim()}` : undefined,
-    requestOrigin,
-    'http://localhost:3000',
-  ];
+function normalizeOrigin(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
-  const selected = candidates.find((value): value is string => Boolean(value));
-  return (selected ?? 'http://localhost:3000').replace(/\/+$/, '');
+/**
+ * Build the absolute base URL used in reset links.
+ *
+ * In development the incoming request origin wins, so a server started on
+ * port 3100 prints `http://localhost:3100/...` instead of a stale value from
+ * `.env`. In production the explicitly configured public URL wins.
+ */
+export function getAppUrl(requestOrigin?: string): string {
+  const requestBase = normalizeOrigin(requestOrigin);
+  const configuredBase = normalizeOrigin(
+    process.env.APP_URL?.trim() ||
+      process.env.NEXT_PUBLIC_URL?.trim() ||
+      (process.env.VERCEL_URL?.trim() ? `https://${process.env.VERCEL_URL.trim()}` : undefined)
+  );
+  const fallback = 'http://localhost:3000';
+
+  const candidates =
+    process.env.NODE_ENV === 'production'
+      ? [configuredBase, requestBase, fallback]
+      : [requestBase, configuredBase, fallback];
+
+  return (candidates.find((value): value is string => Boolean(value)) ?? fallback).replace(
+    /\/+$/,
+    ''
+  );
 }
 
 function escapeHtml(value: string): string {
