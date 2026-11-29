@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState, type FormEvent } from "react";
 import useSWR from "swr";
-import { Activity, ArrowRight, ArrowUpRight, CalendarDays, Check, CirclePlus, ClipboardCheck, Clock3, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
+import { Activity, AlertCircle, ArrowRight, ArrowUpRight, CalendarDays, Check, CirclePlus, ClipboardCheck, Clock3, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
 import { useWorkspaceRole, useWorkspaceUserId } from "@/components/workspace-user";
 
 type Employee = {
@@ -38,6 +38,13 @@ type Assessment = {
 };
 
 type WorkspaceData = { employees: Employee[]; cycles: Cycle[]; assessments: Assessment[] };
+
+type Confirmation = {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  onConfirm: () => Promise<void>;
+};
 
 const EMPTY_EMPLOYEES: Employee[] = [];
 const EMPTY_CYCLES: Cycle[] = [];
@@ -80,27 +87,29 @@ async function loadWorkspaceData(): Promise<WorkspaceData> {
   return { employees, cycles, assessments };
 }
 
-async function apiCall(action: string, data: any) {
+type ApiErrorPayload = { error?: string };
+
+async function apiCall(action: string, data: Record<string, unknown>) {
   const response = await fetch('/api/workspace', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, data }),
   });
   if (!response.ok) {
-    const err = await response.json().catch(() => ({ error: 'Request failed' }));
+    const err = (await response.json().catch(() => ({ error: 'Request failed' }))) as ApiErrorPayload;
     throw new Error(err.error || 'Request failed');
   }
   return response.json();
 }
 
-async function apiUpdate(type: string, id: string, data: any) {
+async function apiUpdate(type: string, id: string, data: Record<string, unknown>) {
   const response = await fetch('/api/workspace', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ type, id, ...data }),
   });
   if (!response.ok) {
-    const err = await response.json().catch(() => ({ error: 'Request failed' }));
+    const err = (await response.json().catch(() => ({ error: 'Request failed' }))) as ApiErrorPayload;
     throw new Error(err.error || 'Request failed');
   }
   return response.json();
@@ -163,8 +172,34 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
   const [employeeEditor, setEmployeeEditor] = useState<Employee | null | false>(false);
   const [cycleEditor, setCycleEditor] = useState(false);
   const [assessmentEditor, setAssessmentEditor] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const content = role === "employee" ? employeePageContent[section] : pageContent[section];
+
+  function requestRemoveEmployee(employee: Employee) {
+    setConfirmation({
+      title: `Remove ${employee.full_name}?`,
+      description: "This removes the employee profile and its linked review records. This action cannot be undone.",
+      confirmLabel: "Remove employee",
+      onConfirm: () => removeEmployee(employee),
+    });
+  }
+
+  function requestRemoveCycle(cycle: Cycle) {
+    setConfirmation({
+      title: `Delete "${cycle.name}"?`,
+      description: "This deletes the review cycle and its assessments. This action cannot be undone.",
+      confirmLabel: "Delete cycle",
+      onConfirm: () => removeCycle(cycle),
+    });
+  }
+
+  async function confirmAction() {
+    const action = confirmation?.onConfirm;
+    if (!action) return;
+    setConfirmation(null);
+    await action();
+  }
 
   async function saveEmployee(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -182,27 +217,34 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
     try {
       if (employeeEditor) {
         await apiUpdate('employee', employeeEditor.id, values);
-        setNotice("Employee details updated.");
+        setNotice({ tone: "success", message: "Employee details updated." });
       } else {
         await apiCall('create-employee', values);
-        setNotice("Employee added to your workspace.");
+        setNotice({ tone: "success", message: "Employee added to your workspace." });
       }
       await mutate();
       setEmployeeEditor(false);
-    } catch (e: any) {
-      setNotice(e.message?.includes('already exists') ? "That employee ID is already in use." : "We couldn't save this employee. Check the details and try again.");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      setNotice({
+        tone: "error",
+        message: message.includes("already exists")
+          ? "That employee ID is already in use."
+          : "We couldn't save this employee. Check the details and try again.",
+      });
     }
   }
 
   async function removeEmployee(employee: Employee) {
-    if (!window.confirm(`Remove ${employee.full_name} and their linked review records?`)) return;
-    
     try {
       await apiDelete('employee', employee.id);
       await mutate();
-      setNotice("Employee removed.");
-    } catch (e) {
-      setNotice("We couldn't remove this employee. Please try again.");
+      setNotice({ tone: "success", message: "Employee removed." });
+    } catch {
+      setNotice({
+        tone: "error",
+        message: `We couldn't remove ${employee.full_name}. Their review records may still be linked.`,
+      });
     }
   }
 
@@ -216,13 +258,21 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
       status: String(form.get("status")),
     };
 
+    if (values.ends_on < values.starts_on) {
+      setNotice({ tone: "error", message: "The end date must be on or after the start date." });
+      return;
+    }
+
     try {
       await apiCall('create-cycle', values);
       await mutate();
       setCycleEditor(false);
-      setNotice("Review cycle created.");
-    } catch (e) {
-      setNotice("We couldn't save this cycle. Check the dates and try again.");
+      setNotice({ tone: "success", message: "Review cycle created." });
+    } catch {
+      setNotice({
+        tone: "error",
+        message: "We couldn't create the review cycle. Please check the name and dates.",
+      });
     }
   }
 
@@ -230,21 +280,25 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
     try {
       await apiUpdate('cycle', cycle.id, { status });
       await mutate();
-      setNotice(`Cycle marked ${status.toLowerCase()}.`);
-    } catch (e) {
-      setNotice("We couldn't update this cycle.");
+      setNotice({ tone: "success", message: `Cycle marked ${status.toLowerCase()}.` });
+    } catch {
+      setNotice({
+        tone: "error",
+        message: `We couldn't change the status of "${cycle.name}". Please try again.`,
+      });
     }
   }
 
   async function removeCycle(cycle: Cycle) {
-    if (!window.confirm(`Delete "${cycle.name}" and its assessments?`)) return;
-    
     try {
       await apiDelete('cycle', cycle.id);
       await mutate();
-      setNotice("Review cycle deleted.");
-    } catch (e) {
-      setNotice("We couldn't delete this cycle.");
+      setNotice({ tone: "success", message: "Review cycle deleted." });
+    } catch {
+      setNotice({
+        tone: "error",
+        message: `We couldn't delete "${cycle.name}". It may have assessments attached.`,
+      });
     }
   }
 
@@ -263,9 +317,14 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
       await apiCall('create-assessment', values);
       await mutate();
       setAssessmentEditor(false);
-      setNotice("Assessment saved.");
-    } catch (e) {
-      setNotice("We couldn't save this assessment. Check the details and try again.");
+      setNotice({ tone: "success", message: "Assessment saved." });
+    } catch (error) {
+      setNotice({
+        tone: "error",
+        message: error instanceof Error && error.message
+          ? error.message
+          : "We couldn't save this review. Check the score and feedback, then try again.",
+      });
     }
   }
 
@@ -281,11 +340,22 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
     <>
       <section className="page-heading">
         <div><p className="eyebrow">{content.eyebrow}</p><h1>{content.title}</h1><p>{content.description}</p></div>
-        {canManageData && section !== "dashboard" && <button className="button button-primary" onClick={() => section === "employees" ? setEmployeeEditor(null) : section === "cycles" ? setCycleEditor(true) : setAssessmentEditor(true)}><Plus size={17} />{section === "employees" ? "Add employee" : section === "cycles" ? "New review cycle" : "New assessment"}</button>}
+        {canManageData && section !== "dashboard" && <button type="button" className="button button-primary" onClick={() => section === "employees" ? setEmployeeEditor(null) : section === "cycles" ? setCycleEditor(true) : setAssessmentEditor(true)}><Plus size={17} aria-hidden="true" />{section === "employees" ? "Add employee" : section === "cycles" ? "New review cycle" : "New assessment"}</button>}
       </section>
 
-      {notice && <div className="inline-notice" role="status"><Check size={16} />{notice}<button type="button" aria-label="Dismiss message" onClick={() => setNotice("")}><X size={15} /></button></div>}
-      {error && <div className="data-error" role="alert"><strong>Your workspace couldn't load.</strong><span>Check your connection and try again.</span><button className="button button-outline button-sm" type="button" onClick={() => mutate()}>Retry</button></div>}
+      {notice && (
+        <div
+          className={`inline-notice inline-notice-${notice.tone}`}
+          role={notice.tone === "error" ? "alert" : "status"}
+        >
+          {notice.tone === "success" ? <Check size={16} aria-hidden="true" /> : <AlertCircle size={16} aria-hidden="true" />}
+          <span>{notice.message}</span>
+          <button type="button" aria-label="Dismiss message" onClick={() => setNotice(null)}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
+      {error && <div className="data-error" role="alert"><strong>Your workspace couldn&apos;t load.</strong><span>Check your connection and try again.</span><button className="button button-outline button-sm" type="button" onClick={() => mutate()}>Retry</button></div>}
       {isLoading && !data ? <div className="loading-panel" role="status">Loading your workspace…</div> : (
         <>
           {section === "dashboard" && <Dashboard canManage={canManageData} employees={employees} cycles={cycles} assessments={assessments} averageScore={averageScore} employeeMap={employeeMap} cycleMap={cycleMap} />}
@@ -293,26 +363,52 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
             {canManageData && employeeEditor !== false && <EmployeeEditor employee={employeeEditor || undefined} onCancel={() => setEmployeeEditor(false)} onSubmit={saveEmployee} />}
             <section className="panel">
               <div className="panel-toolbar"><div><h2>Team directory</h2><p>{employees.length} {employees.length === 1 ? "person" : "people"} in your workspace</p></div><label className="search-field"><Search size={16} /><span className="sr-only">Search employees</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search people" /></label></div>
-              {filteredEmployees.length ? <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>DEPARTMENT</th><th>ROLE</th><th>STATUS</th><th>START DATE</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{filteredEmployees.map((employee) => <tr key={employee.id}><td><div className="person-cell"><span className="person-avatar">{initials(employee.full_name)}</span><span><strong>{employee.full_name}</strong><small>{employee.employee_code} · {employee.email}</small></span></div></td><td>{employee.department}</td><td>{employee.job_title}</td><td><span className={`status-pill ${employee.status === "Active" ? "status-active" : employee.status === "On leave" ? "status-pending" : "status-muted"}`}><i />{employee.status}</span></td><td>{formatDate(employee.hire_date)}</td><td>{canManageData && <div className="row-actions"><button className="icon-button" type="button" aria-label={`Edit ${employee.full_name}`} onClick={() => setEmployeeEditor(employee)}><Pencil size={15} /></button><button className="icon-button icon-danger" type="button" aria-label={`Remove ${employee.full_name}`} onClick={() => removeEmployee(employee)}><Trash2 size={15} /></button></div>}</td></tr>)}</tbody></table></div> : <EmptyState title={query ? "No people match that search" : "Your directory starts here"} copy={query ? "Try another name, employee ID, or department." : "Add your first employee to bring your team into focus."} action={!query && canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setEmployeeEditor(null)}><Plus size={15} />Add employee</button> : undefined} />}
+              {filteredEmployees.length ? <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>DEPARTMENT</th><th>ROLE</th><th>STATUS</th><th>START DATE</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{filteredEmployees.map((employee) => <tr key={employee.id}><td data-label="Employee"><div className="person-cell"><span className="person-avatar">{initials(employee.full_name)}</span><span><strong>{employee.full_name}</strong><small>{employee.employee_code} · {employee.email}</small></span></div></td><td data-label="Department">{employee.department}</td><td data-label="Role">{employee.job_title}</td><td data-label="Status"><span className={`status-pill ${employee.status === "Active" ? "status-active" : employee.status === "On leave" ? "status-pending" : "status-muted"}`}><i />{employee.status}</span></td><td data-label="Start date">{formatDate(employee.hire_date)}</td><td data-label="Actions">{canManageData && <div className="row-actions"><button className="icon-button" type="button" aria-label={`Edit ${employee.full_name}`} onClick={() => setEmployeeEditor(employee)}><Pencil size={15} /></button><button className="icon-button icon-danger" type="button" aria-label={`Remove ${employee.full_name}`} onClick={() => requestRemoveEmployee(employee)}><Trash2 size={15} /></button></div>}</td></tr>)}</tbody></table></div> : <EmptyState title={query ? "No people match that search" : "Your directory starts here"} copy={query ? "Try another name, employee ID, or department." : "Add your first employee to bring your team into focus."} action={!query && canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setEmployeeEditor(null)}><Plus size={15} />Add employee</button> : undefined} />}
             </section>
           </>}
           {section === "cycles" && <>
             {canManageData && cycleEditor && <CycleEditor onCancel={() => setCycleEditor(false)} onSubmit={saveCycle} />}
             <section className="panel"><div className="panel-toolbar"><div><h2>Review cadence</h2><p>{cycles.length} {cycles.length === 1 ? "cycle" : "cycles"} created</p></div><span className="panel-icon"><CalendarDays size={19} /></span></div>
-              {cycles.length ? <div className="cycle-list">{cycles.map((cycle) => <article key={cycle.id} className="cycle-row"><div className="cycle-icon"><CalendarDays size={18} /></div><div className="cycle-info"><h3>{cycle.name}</h3><p>{formatDate(cycle.starts_on)} — {formatDate(cycle.ends_on)}</p><small>{assessments.filter((assessment) => assessment.cycle_id === cycle.id).length} assessments</small></div>{canManageData ? <><select aria-label={`Change ${cycle.name} status`} className={`cycle-status-select cycle-${cycle.status.toLowerCase()}`} value={cycle.status} onChange={(event) => updateCycleStatus(cycle, event.target.value as Cycle["status"])}><option>Draft</option><option>Active</option><option>Completed</option></select><button className="icon-button icon-danger" type="button" aria-label={`Delete ${cycle.name}`} onClick={() => removeCycle(cycle)}><Trash2 size={16} /></button></> : <span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Draft" ? "status-pending" : "status-muted"}`}><i />{cycle.status}</span>}</article>)}</div> : <EmptyState title="Set a steady review rhythm" copy={canManageData ? "Create a review cycle to give feedback a clear timeline." : "Your cycles will appear here once your HR partner sets them up."} action={canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setCycleEditor(true)}><Plus size={15} />Create a cycle</button> : undefined} />}
+              {cycles.length ? <div className="cycle-list">{cycles.map((cycle) => <article key={cycle.id} className="cycle-row"><div className="cycle-icon"><CalendarDays size={18} /></div><div className="cycle-info"><h3>{cycle.name}</h3><p>{formatDate(cycle.starts_on)} — {formatDate(cycle.ends_on)}</p><small>{assessments.filter((assessment) => assessment.cycle_id === cycle.id).length} assessments</small></div>{canManageData ? <><select aria-label={`Change ${cycle.name} status`} className={`cycle-status-select cycle-${cycle.status.toLowerCase()}`} value={cycle.status} onChange={(event) => updateCycleStatus(cycle, event.target.value as Cycle["status"])}><option>Draft</option><option>Active</option><option>Completed</option></select><button className="icon-button icon-danger" type="button" aria-label={`Delete ${cycle.name}`} onClick={() => requestRemoveCycle(cycle)}><Trash2 size={16} /></button></> : <span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Draft" ? "status-pending" : "status-muted"}`}><i />{cycle.status}</span>}</article>)}</div> : <EmptyState title="Set a steady review rhythm" copy={canManageData ? "Create a review cycle to give feedback a clear timeline." : "Your cycles will appear here once your HR partner sets them up."} action={canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setCycleEditor(true)}><Plus size={15} />Create a cycle</button> : undefined} />}
             </section>
           </>}
           {section === "assessments" && <>
             {canManageData && assessmentEditor && <AssessmentEditor employees={employees} cycles={cycles.filter((cycle) => cycle.status !== "Completed")} onCancel={() => setAssessmentEditor(false)} onSubmit={saveAssessment} />}
             <section className="panel"><div className="panel-toolbar"><div><h2>Assessment history</h2><p>{assessments.length} {assessments.length === 1 ? "review" : "reviews"} recorded</p></div><span className="panel-icon"><ClipboardCheck size={19} /></span></div>
               {assessments.length ? (
-                <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>REVIEW CYCLE</th><th>SCORE</th><th>REVIEWER</th><th>FEEDBACK</th><th>DATE</th></tr></thead><tbody>{assessments.map((assessment) => { const employee = employeeMap.get(assessment.employee_id); const cycle = cycleMap.get(assessment.cycle_id); return <tr key={assessment.id}><td><div className="person-cell"><span className="person-avatar">{initials(employee?.full_name ?? "Unknown")}</span><span><strong>{employee?.full_name ?? "Employee removed"}</strong><small>{employee?.employee_code ?? "Review record"}</small></span></div></td><td>{cycle?.name ?? "Cycle removed"}</td><td><span className={`score-value ${scoreTone(Number(assessment.overall_score))}`}>{Number(assessment.overall_score).toFixed(1)}</span></td><td>{assessment.reviewer}</td><td><span className="feedback-summary" title={assessment.feedback}>{assessment.feedback || "No written feedback"}</span></td><td>{formatDate(assessment.created_at)}</td></tr>; })}</tbody></table></div>
+                <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>REVIEW CYCLE</th><th>SCORE</th><th>REVIEWER</th><th>FEEDBACK</th><th>DATE</th></tr></thead><tbody>{assessments.map((assessment) => { const employee = employeeMap.get(assessment.employee_id); const cycle = cycleMap.get(assessment.cycle_id); return <tr key={assessment.id}><td data-label="Employee"><div className="person-cell"><span className="person-avatar">{initials(employee?.full_name ?? "Unknown")}</span><span><strong>{employee?.full_name ?? "Employee removed"}</strong><small>{employee?.employee_code ?? "Review record"}</small></span></div></td><td data-label="Review cycle">{cycle?.name ?? "Cycle removed"}</td><td data-label="Score"><span className={`score-value ${scoreTone(Number(assessment.overall_score))}`}>{Number(assessment.overall_score).toFixed(1)}</span></td><td data-label="Reviewer">{assessment.reviewer}</td><td data-label="Feedback"><span className="feedback-summary" title={assessment.feedback}>{assessment.feedback || "No written feedback"}</span></td><td data-label="Date">{formatDate(assessment.created_at)}</td></tr>; })}</tbody></table></div>
               ) : (
                 <EmptyState title="Make space for meaningful feedback" copy="Your assessment history will be ready when you complete your first review." action={canManageData ? (employees.length && cycles.length ? <button type="button" className="button button-primary button-sm" onClick={() => setAssessmentEditor(true)}><Plus size={15} />Start an assessment</button> : <Link className="button button-outline button-sm" href={employees.length ? "/cycles" : "/employees"}>Set up a review cycle<ArrowRight size={15} /></Link>) : undefined} />
               )}
             </section>
           </>}
         </>
+      )}
+      {confirmation && (
+        <div className="confirm-backdrop" onClick={() => setConfirmation(null)}>
+          <div
+            className="confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-title"
+            aria-describedby="confirm-description"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setConfirmation(null);
+            }}
+          >
+            <h2 id="confirm-title">{confirmation.title}</h2>
+            <p id="confirm-description">{confirmation.description}</p>
+            <div className="confirm-actions">
+              <button type="button" className="button button-outline" autoFocus onClick={() => setConfirmation(null)}>
+                Cancel
+              </button>
+              <button type="button" className="button button-danger" onClick={confirmAction}>
+                {confirmation.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );

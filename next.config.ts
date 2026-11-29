@@ -1,6 +1,15 @@
 import type { NextConfig } from "next";
 
+const projectRoot = process.cwd();
+
 const nextConfig: NextConfig = {
+  experimental: {
+    globalNotFound: true,
+  },
+  turbopack: {
+    root: projectRoot,
+  },
+  outputFileTracingRoot: projectRoot,
   serverExternalPackages: ['@libsql/client', 'libsql'],
   outputFileTracingIncludes: {
     '/api/**/*': ['./data/workpulse.db'],

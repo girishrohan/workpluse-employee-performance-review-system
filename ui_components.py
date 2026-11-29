@@ -8,6 +8,14 @@ from typing import Any
 import streamlit as st
 
 
+def _display(value: Any, fallback: str) -> str:
+    """Return a user-safe label instead of printing None, nan, or empty values."""
+    if value is None or (isinstance(value, float) and value != value):
+        return fallback
+    text = str(value).strip()
+    return text or fallback
+
+
 # -----------------------------------------------------------------------------
 # Crisp Enterprise SVG Icons (Lucide-inspired)
 # -----------------------------------------------------------------------------
@@ -178,10 +186,10 @@ def render_status(value: str) -> str:
 # -----------------------------------------------------------------------------
 def render_employee_profile_card(emp: dict[str, Any]) -> None:
     """Renders a comprehensive, high-end employee performance card."""
-    name = escape(str(emp.get("employee_name", "Employee")))
-    code = escape(str(emp.get("employee_code", "WP-000")))
-    dept = escape(str(emp.get("department", "General")))
-    desig = escape(str(emp.get("designation") or "Staff Member"))
+    name = escape(_display(emp.get("employee_name"), "Name not available"))
+    code = escape(_display(emp.get("employee_code"), "No ID assigned"))
+    dept = escape(_display(emp.get("department"), "Department not set"))
+    desig = escape(_display(emp.get("designation"), "Role not specified"))
     status = str(emp.get("status", "Active"))
     tenure = f"{float(emp.get('experience_years', 0)):.1f} yrs"
 
@@ -404,7 +412,10 @@ def render_role_badge(role: str) -> str:
         "hr": ("HR MANAGER", "#D97706", "rgba(217,119,6,0.1)"),
         "employee": ("EMPLOYEE", "#102A43", "rgba(16,42,67,0.08)"),
     }
-    label, color, bg = role_configs.get(role.lower(), ("USER", "#64748B", "rgba(100,116,139,0.1)"))
+    label, color, bg = role_configs.get(
+        _display(role, "unknown").lower(),
+        ("UNKNOWN ROLE", "#64748B", "rgba(100,116,139,0.1)"),
+    )
     return (
         f'<span style="display:inline-block;font-size:0.6rem;font-weight:700;'
         f'color:{color};background:{bg};padding:0.15rem 0.5rem;border-radius:4px;'

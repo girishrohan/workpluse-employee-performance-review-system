@@ -1,7 +1,16 @@
+import type { Metadata } from "next";
 import { ProfileView } from "@/components/profile-view";
 import { requirePageRole } from "@/lib/auth/dal";
-import { getProfileSummary } from "@/lib/profile";
 import { ROLES } from "@/lib/auth/roles";
+import { getProfileSummary } from "@/lib/profile";
+import { pageMetadata } from "@/lib/seo";
+
+export const metadata: Metadata = pageMetadata({
+  title: "My profile",
+  description: "Your WorkPulse profile, linked employee record, and feedback summary.",
+  path: "/profile",
+  noIndex: true,
+});
 
 export default async function ProfilePage() {
   const session = await requirePageRole(ROLES);

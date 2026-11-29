@@ -4,6 +4,7 @@ Crafted for WorkPulse: Employee Performance Review System.
 Tagline: Understand Performance. Empower Growth.
 """
 
+from datetime import date
 from html import escape
 import json
 from typing import Any
@@ -1204,7 +1205,7 @@ def render_homepage(
             <!-- Footer Bottom Row -->
             <div class="wp-hp-footer-bottom">
                 <div class="wp-hp-footer-copy">
-                    © 2026 WorkPulse. Understand Performance. Empower Growth. All rights reserved.
+                    © {date.today().year} WorkPulse. Understand Performance. Empower Growth. All rights reserved.
                 </div>
                 <div class="wp-hp-footer-sublinks">
                     <a href="#top">Back to Top ↑</a>

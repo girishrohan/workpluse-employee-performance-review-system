@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireApiUser } from '@/lib/auth/api-guard';
 import { getDb } from '@/lib/db/client';
 
 export async function PUT(request: NextRequest) {
+  const auth = await requireApiUser(['admin', 'hr']);
+  if (auth.response) return auth.response;
+
   try {
     const db = await getDb();
     
@@ -31,6 +35,9 @@ export async function PUT(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const auth = await requireApiUser(['admin', 'hr']);
+  if (auth.response) return auth.response;
+
   try {
     const db = await getDb();
     

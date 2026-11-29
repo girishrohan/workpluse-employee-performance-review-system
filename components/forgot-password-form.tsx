@@ -54,7 +54,7 @@ export function ForgotPasswordForm() {
   return (
     <main className="auth-page">
       <div className="auth-aside" aria-hidden="true">
-        <div className="auth-aside-top"><div className="brand-mark">W</div><span>WorkPulse</span></div>
+        <div className="auth-aside-top"><div className="brand-mark" aria-hidden="true" /><span>WorkPulse</span></div>
         <div className="auth-aside-content">
           <span className="eyebrow eyebrow-light">A better rhythm for growth</span>
           <h2>Performance is a conversation, not a score.</h2>
@@ -64,7 +64,7 @@ export function ForgotPasswordForm() {
         <span className="auth-aside-foot">Thoughtful reviews. Stronger teams.</span>
       </div>
       <section className="auth-panel">
-        <div className="auth-panel-brand"><div className="brand-mark">W</div><span>WorkPulse</span></div>
+        <Link href="/" className="auth-panel-brand" aria-label="WorkPulse home"><span className="brand-mark" aria-hidden="true" /><span>WorkPulse</span></Link>
         <div className="auth-card">
           <p className="eyebrow">Account recovery</p>
           <h1>Reset your password.</h1>

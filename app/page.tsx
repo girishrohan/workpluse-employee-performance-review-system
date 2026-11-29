@@ -1,9 +1,22 @@
+import type { Metadata } from "next";
+import type { CSSProperties } from "react";
 import Link from "next/link";
-import { ArrowRight, Users, CalendarDays, ClipboardCheck, Activity, TrendingUp, Sparkles, Shield, BarChart3 } from "lucide-react";
+import { ArrowRight, Users, CalendarDays, ClipboardCheck, Activity, TrendingUp, Shield } from "lucide-react";
+import { SiteFooter } from "@/components/site-footer";
+import { SiteHeader } from "@/components/site-header";
+import { pageMetadata } from "@/lib/seo";
+
+export const metadata: Metadata = pageMetadata({
+  title: "Performance reviews made human",
+  description: "Bring reviews, progress, and people into one thoughtful workspace. Build a steady rhythm of feedback, recognition, and growth.",
+  path: "/",
+});
 
 export default function HomePage() {
   return (
-    <main className="marketing-page">
+    <>
+      <SiteHeader />
+      <main className="marketing-page">
       {/* Hero Section */}
       <section className="hero">
         <div className="hero-background" aria-hidden="true">
@@ -13,13 +26,12 @@ export default function HomePage() {
 
         <div className="hero-content">
           <div className="hero-badge">
-            <Sparkles className="badge-sparkle" size={14} />
-            <span>New: AI-powered performance insights</span>
+            <Users className="badge-sparkle" size={14} />
+            <span>Built for thoughtful, role-aware reviews</span>
           </div>
 
           <h1 className="hero-title">
-            Performance is a <br />
-            <span className="highlight">conversation</span>, not a score.
+            Performance is a <span className="highlight">conversation</span>, not a score.
           </h1>
 
           <p className="hero-description">
@@ -38,7 +50,7 @@ export default function HomePage() {
           </div>
 
           <p className="hero-trust">
-            Private by default. No sample data. Your team, your workspace.
+            Private by default. Role-based access. Your team, your workspace.
           </p>
         </div>
 
@@ -64,12 +76,12 @@ export default function HomePage() {
                 <span className="metric-value">2</span>
               </div>
               <div className="preview-chart">
-                <div className="chart-bar" style={{height: '45%'}} />
-                <div className="chart-bar" style={{height: '72%'}} />
-                <div className="chart-bar" style={{height: '38%'}} />
-                <div className="chart-bar" style={{height: '85%'}} />
-                <div className="chart-bar" style={{height: '61%'}} />
-                <div className="chart-bar" style={{height: '92%'}} />
+                <div className="chart-bar" style={{ "--height": "45%" } as CSSProperties} />
+                <div className="chart-bar" style={{ "--height": "72%" } as CSSProperties} />
+                <div className="chart-bar" style={{ "--height": "38%" } as CSSProperties} />
+                <div className="chart-bar" style={{ "--height": "85%" } as CSSProperties} />
+                <div className="chart-bar" style={{ "--height": "61%" } as CSSProperties} />
+                <div className="chart-bar" style={{ "--height": "92%" } as CSSProperties} />
               </div>
             </div>
           </div>
@@ -77,7 +89,7 @@ export default function HomePage() {
       </section>
 
       {/* Features Section */}
-      <section className="features">
+      <section className="features" id="features">
         <div className="features-header">
           <p className="features-eyebrow">WHY WORKPULSE</p>
           <h2>Built for how people actually grow</h2>
@@ -120,8 +132,8 @@ export default function HomePage() {
             <div className="feature-icon green">
               <Activity size={24} />
             </div>
-            <h3>AI-powered insights</h3>
-            <p>Get intelligent summaries and growth recommendations from your review data automatically.</p>
+            <h3>Clear performance insights</h3>
+            <p>See averages, review progress, and patterns across your team without maintaining spreadsheets.</p>
           </article>
 
           <article className="feature-card">
@@ -135,7 +147,7 @@ export default function HomePage() {
       </section>
 
       {/* How it works */}
-      <section className="how-it-works">
+      <section className="how-it-works" id="how-it-works">
         <div className="how-header">
           <p className="how-eyebrow">HOW IT WORKS</p>
           <h2>From setup to insights in minutes</h2>
@@ -178,7 +190,7 @@ export default function HomePage() {
             <div className="step-number">05</div>
             <div className="step-content">
               <h3>Track progress</h3>
-              <p>See team health at a glance. AI summaries highlight growth areas and wins.</p>
+              <p>See team health at a glance and spot growth areas and wins as reviews are recorded.</p>
             </div>
           </div>
         </div>
@@ -188,7 +200,7 @@ export default function HomePage() {
       <section className="cta">
         <div className="cta-content">
           <h2>Ready to bring clarity to performance?</h2>
-          <p>Create your private workspace in under a minute. No sample data — just your people.</p>
+          <p>Create your private workspace in under a minute. Just your people and your review rhythm.</p>
           <Link href="/auth/sign-up" className="button button-primary button-lg cta-button">
             <ArrowRight size={18} />
             <span>Start free — no credit card</span>
@@ -196,59 +208,8 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Footer */}
-      <footer className="marketing-footer">
-        <div className="footer-grid">
-          <div className="footer-brand">
-            <div className="footer-logo">
-              <span className="logo-mark">W</span>
-              <span>WorkPulse</span>
-            </div>
-            <p>Performance with purpose. Thoughtful reviews for stronger teams.</p>
-          </div>
-
-          <nav className="footer-nav">
-            <div className="footer-column">
-              <h4>Product</h4>
-              <ul>
-                <li><Link href="/auth/sign-up">Get started</Link></li>
-                <li><Link href="/auth/login">Sign in</Link></li>
-                <li><Link href="#features">Features</Link></li>
-                <li><Link href="#how-it-works">How it works</Link></li>
-              </ul>
-            </div>
-            <div className="footer-column">
-              <h4>Company</h4>
-              <ul>
-                <li><Link href="#">About</Link></li>
-                <li><Link href="#">Blog</Link></li>
-                <li><Link href="#">Careers</Link></li>
-                <li><Link href="#">Contact</Link></li>
-              </ul>
-            </div>
-            <div className="footer-column">
-              <h4>Resources</h4>
-              <ul>
-                <li><Link href="#">Help center</Link></li>
-                <li><Link href="#">Privacy</Link></li>
-                <li><Link href="#">Terms</Link></li>
-                <li><Link href="#">Security</Link></li>
-              </ul>
-            </div>
-          </nav>
-        </div>
-
-        <div className="footer-bottom">
-          <p>© {new Date().getFullYear()} WorkPulse. All rights reserved.</p>
-          <p className="footer-links">
-            <Link href="#">Privacy Policy</Link>
-            <span>·</span>
-            <Link href="#">Terms of Service</Link>
-            <span>·</span>
-            <Link href="#">Cookie Policy</Link>
-          </p>
-        </div>
-      </footer>
-    </main>
+      </main>
+      <SiteFooter />
+    </>
   );
 }

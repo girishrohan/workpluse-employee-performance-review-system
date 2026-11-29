@@ -23,7 +23,7 @@ const LOGIN_ERROR_MESSAGES: Record<string, string> = {
   AUTH_SERVICE_ERROR: "We couldn't verify your password right now. Please try again.",
   SESSION_ERROR: "We couldn't create your session. Please try again.",
   FORBIDDEN: "Your role does not have access to that page. You were redirected to your workspace.",
-  UNEXPECTED_ERROR: "An unexpected error occurred. Please try again.",
+  UNEXPECTED_ERROR: "We couldn't sign you in right now. Please try again in a moment.",
 };
 
 const SIGNUP_ERROR_MESSAGES: Record<string, string> = {
@@ -37,7 +37,7 @@ const SIGNUP_ERROR_MESSAGES: Record<string, string> = {
     "This workspace already has an administrator. Ask them to create your account, or sign in instead.",
   DATABASE_UNAVAILABLE:
     "We can't reach the account database right now. Please try again in a moment.",
-  UNEXPECTED_ERROR: "We couldn't create your account. Please check your details and try again.",
+  UNEXPECTED_ERROR: "We couldn't create your account right now. Please try again in a moment.",
 };
 
 const DEMO_ACCOUNTS = [
@@ -47,6 +47,7 @@ const DEMO_ACCOUNTS = [
 ] as const;
 
 const SHOW_DEMO_ACCOUNTS =
+  process.env.NODE_ENV !== "production" &&
   process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS !== "false";
 
 function getAuthErrorMessage(code: string | undefined, message: string, isSignup: boolean): string {
@@ -72,12 +73,22 @@ function getAuthErrorMessage(code: string | undefined, message: string, isSignup
   if (msg.includes("database") || msg.includes("unavailable")) {
     return LOGIN_ERROR_MESSAGES.DATABASE_UNAVAILABLE;
   }
-  return "We couldn't sign you in right now. Please try again.";
+  return "Sign-in is temporarily unavailable. Please try again in a moment or contact your administrator.";
 }
 
+const SAFE_DESTINATIONS = new Set([
+  "/dashboard",
+  "/employees",
+  "/cycles",
+  "/assessments",
+  "/profile",
+  "/settings",
+]);
+
 /**
- * Never navigate to a URL the signed-in role is not allowed to see. The proxy
- * and page guards enforce this too; this avoids a pointless redirect loop.
+ * Only known workspace pages can be used as post-auth destinations. The proxy
+ * and page guards enforce access too; this avoids 404s, API redirects, and
+ * redirect loops from a crafted `?next=` value.
  */
 function getSafeDestination(rawNext: string | null, role: unknown): string {
   const fallback = isUserRole(role) ? roleRedirect(role) : "/dashboard";
@@ -86,9 +97,11 @@ function getSafeDestination(rawNext: string | null, role: unknown): string {
   }
 
   const pathname = rawNext.split("?")[0];
+  if (!SAFE_DESTINATIONS.has(pathname)) return fallback;
+
   const allowedRoles = rolesForPath(pathname);
   if (allowedRoles && isUserRole(role) && !allowedRoles.includes(role)) {
-    return role === "employee" && pathname === "/settings" ? "/profile" : fallback;
+    return fallback;
   }
   return rawNext;
 }
@@ -175,7 +188,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
   return (
     <main className="auth-page">
       <div className="auth-aside" aria-hidden="true">
-        <div className="auth-aside-top"><div className="brand-mark">W</div><span>WorkPulse</span></div>
+        <div className="auth-aside-top"><div className="brand-mark" aria-hidden="true" /><span>WorkPulse</span></div>
         <div className="auth-aside-content">
           <span className="eyebrow eyebrow-light">A better rhythm for growth</span>
           <h2>Performance is a conversation, not a score.</h2>
@@ -185,7 +198,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
         <span className="auth-aside-foot">Thoughtful reviews. Stronger teams.</span>
       </div>
       <section className="auth-panel">
-        <div className="auth-panel-brand"><div className="brand-mark">W</div><span>WorkPulse</span></div>
+        <Link href="/" className="auth-panel-brand" aria-label="WorkPulse home"><span className="brand-mark" aria-hidden="true" /><span>WorkPulse</span></Link>
         <div className="auth-card">
           <p className="eyebrow">{isSignup ? "Start your workspace" : "Welcome back"}</p>
           <h1>{isSignup ? "Make room for growth." : "Good to see you."}</h1>
@@ -271,12 +284,12 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
                   </button>
                 ))}
               </div>
-              <small>Seeded automatically on first run. Change these passwords before going live.</small>
+              <small>Available only in local development. Use named accounts in production.</small>
             </div>
           )}
 
           <p className="auth-switch">{isSignup ? "Already have an account?" : "New to WorkPulse?"} <Link href={isSignup ? "/auth/login" : "/auth/sign-up"}>{isSignup ? "Sign in" : "Create an account"}</Link></p>
-          <p className="auth-legal">Your workspace is private to your account. We never use sample employee records.</p>
+          <p className="auth-legal">Your workspace is private to your account. Ask an administrator if you need access.</p>
         </div>
       </section>
     </main>

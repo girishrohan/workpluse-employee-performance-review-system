@@ -18,6 +18,7 @@ import { randomUUID } from 'crypto';
  * without Python or native build-tool requirements.
  */
 export type SqlParam = InValue | undefined | null;
+type QueryParam = SqlParam | Date | boolean;
 
 type SqlExecutor = Pick<Client, 'execute' | 'executeMultiple'>;
 
@@ -26,7 +27,7 @@ export class DbAdapter {
     private readonly client: SqlExecutor & Partial<Pick<Client, 'transaction'>>
   ) {}
 
-  private toArgs(params: any[]): InValue[] {
+  private toArgs(params: QueryParam[]): InValue[] {
     return params.map((p) => {
       if (p === undefined) return null;
       if (p instanceof Date) return p.toISOString();
@@ -35,17 +36,17 @@ export class DbAdapter {
     });
   }
 
-  async get<T = any>(sql: string, ...params: any[]): Promise<T | undefined> {
+  async get<T = unknown>(sql: string, ...params: QueryParam[]): Promise<T | undefined> {
     const res = await this.client.execute({ sql, args: this.toArgs(params) });
     return (res.rows[0] as unknown as T) ?? undefined;
   }
 
-  async all<T = any[]>(sql: string, ...params: any[]): Promise<T> {
+  async all<T = unknown[]>(sql: string, ...params: QueryParam[]): Promise<T> {
     const res = await this.client.execute({ sql, args: this.toArgs(params) });
     return res.rows as unknown as T;
   }
 
-  async run(sql: string, ...params: any[]): Promise<{ lastID: number; changes: number }> {
+  async run(sql: string, ...params: QueryParam[]): Promise<{ lastID: number; changes: number }> {
     const res = await this.client.execute({ sql, args: this.toArgs(params) });
     return {
       lastID: Number(res.lastInsertRowid ?? 0),
@@ -111,11 +112,11 @@ function resolveDatabaseTarget(): { url: string; authToken?: string } {
   if (isVercel) {
     // Vercel serverless environment: root filesystem is read-only, writable space is /tmp
     targetPath = '/tmp/workpulse.db';
-    if (!existsSync(targetPath)) {
-      if (existsSync(bundledDbPath)) {
+    if (!existsSync(/* turbopackIgnore: true */ targetPath)) {
+      if (existsSync(/* turbopackIgnore: true */ bundledDbPath)) {
         try {
-          mkdirSync(dirname(targetPath), { recursive: true });
-          copyFileSync(bundledDbPath, targetPath);
+          mkdirSync(/* turbopackIgnore: true */ dirname(targetPath), { recursive: true });
+          copyFileSync(/* turbopackIgnore: true */ bundledDbPath, targetPath);
           console.log('[Database] Seeded /tmp/workpulse.db from bundled database');
         } catch (copyErr) {
           console.error('[Database] Could not copy bundled database to /tmp:', copyErr);
@@ -133,7 +134,7 @@ function resolveDatabaseTarget(): { url: string; authToken?: string } {
   }
 
   const dir = dirname(targetPath);
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  if (!existsSync(/* turbopackIgnore: true */ dir)) mkdirSync(/* turbopackIgnore: true */ dir, { recursive: true });
 
   // libSQL expects a URL; normalize Windows backslashes to forward slashes.
   return { url: `file:${targetPath.replace(/\\/g, '/')}` };
@@ -376,7 +377,10 @@ export interface NewEmployeeInput {
  * makes SQLite raise a datatype mismatch, which `INSERT OR IGNORE` silently
  * swallows — the reason the demo employee record was missing.
  */
-export async function insertEmployee(db: Database, input: NewEmployeeInput): Promise<any> {
+export async function insertEmployee(
+  db: Database,
+  input: NewEmployeeInput
+): Promise<Record<string, InValue> | undefined> {
   const columns = await db.all<{ name: string; type: string }[]>('PRAGMA table_info(employees)');
   const idColumn = columns.find((column) => column.name === 'employee_id');
   const isIntegerId = /INT/i.test(idColumn?.type ?? '');
@@ -411,7 +415,7 @@ export async function insertEmployee(db: Database, input: NewEmployeeInput): Pro
     );
   }
 
-  return db.get('SELECT * FROM employees WHERE employee_code = ?', input.employee_code);
+  return db.get<Record<string, InValue>>('SELECT * FROM employees WHERE employee_code = ?', input.employee_code);
 }
 
 export interface SeededAccount {
@@ -505,14 +509,21 @@ async function ensureSeededEmployeeRecord(db: Database, account: SeededAccount):
  * role. `is_active` is deliberately NOT forced back to 1 so an administrator
  * can deactivate a demo account.
  */
+type SeededUserRow = {
+  id?: string | number;
+  password_hash?: string | null;
+  role?: string;
+  employee_code?: string | null;
+};
+
 async function seedAccount(db: Database, account: SeededAccount): Promise<void> {
-  const existing = await db.get<any>(
+  const existing = await db.get<SeededUserRow>(
     'SELECT * FROM users WHERE LOWER(email) = LOWER(?)',
     account.email
   );
 
   const updates: string[] = [];
-  const values: any[] = [];
+  const values: SqlParam[] = [];
 
   if (!existing) {
     const passwordHash = await bcrypt.hash(account.password, 12);
@@ -539,19 +550,20 @@ async function seedAccount(db: Database, account: SeededAccount): Promise<void> 
   }
 
   const marker = await readSeedHash(db, account.email);
+  const storedHash = existing.password_hash ?? null;
   let verifiedDefault = false;
-  if (existing.password_hash) {
+  if (storedHash) {
     try {
-      verifiedDefault = await bcrypt.compare(account.password, existing.password_hash);
+      verifiedDefault = await bcrypt.compare(account.password, storedHash);
     } catch (cmpErr) {
       console.warn(`[Database] Password compare failed for ${account.email}:`, cmpErr);
     }
   }
 
   if (!marker) {
-    if (verifiedDefault) {
+    if (verifiedDefault && storedHash) {
       // Legacy DB already using the documented password: adopt its hash.
-      await writeSeedHash(db, account.email, existing.password_hash);
+      await writeSeedHash(db, account.email, storedHash);
     } else {
       // Stale/legacy hash: repair to the documented default.
       const passwordHash = await bcrypt.hash(account.password, 12);
@@ -559,10 +571,10 @@ async function seedAccount(db: Database, account: SeededAccount): Promise<void> 
       values.push(passwordHash);
       await writeSeedHash(db, account.email, passwordHash);
     }
-  } else if (existing.password_hash !== marker && verifiedDefault) {
+  } else if (storedHash !== marker && verifiedDefault && storedHash) {
     // Hash drifted but still matches the documented password (e.g. rehash
     // with different rounds) — remember the new hash so we don't loop.
-    await writeSeedHash(db, account.email, existing.password_hash);
+    await writeSeedHash(db, account.email, storedHash);
   }
 
   if (existing.role !== account.role) {

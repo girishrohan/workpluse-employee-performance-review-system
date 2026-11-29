@@ -1,5 +1,10 @@
+import type { Metadata } from "next";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { requireSession } from "@/lib/auth/dal";
+
+export const metadata: Metadata = {
+  robots: { index: false, follow: false },
+};
 
 export default async function WorkspaceLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const session = await requireSession();

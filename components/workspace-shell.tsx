@@ -2,11 +2,10 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   Activity,
   ArrowUpRight,
-  Bell,
   CalendarDays,
   ChevronDown,
   ClipboardCheck,
@@ -18,6 +17,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { ForbiddenNotice } from "@/components/forbidden-notice";
 import { WorkspaceUserProvider } from "@/components/workspace-user";
 import { ROLE_LABELS, canViewDirectory } from "@/lib/auth/roles";
 import type { UserRole } from "@/lib/auth/types";
@@ -61,13 +61,49 @@ export function WorkspaceShell({
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
   const accountRef = useRef<HTMLDivElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const menuToggleRef = useRef<HTMLButtonElement>(null);
 
   const navigationItems = navigation.filter((item) => item.roles.includes(role));
   const displayName = fullName?.trim() || email.split("@")[0];
   const accountMenuId = "workspace-account-menu";
   const accountTriggerId = "workspace-account-trigger";
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 820px)");
+    const sync = () => setIsMobile(media.matches);
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    closeNavigation();
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    sidebarRef.current?.querySelector<HTMLElement>(".nav-link")?.focus();
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        menuToggleRef.current?.focus();
+      }
+    }
+
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!accountOpen) return;
@@ -95,6 +131,11 @@ export function WorkspaceShell({
     accountMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
   }, [accountOpen]);
 
+  function closeNavigation() {
+    setMenuOpen(false);
+    setAccountOpen(false);
+  }
+
   function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 
@@ -114,17 +155,34 @@ export function WorkspaceShell({
     items[nextIndex]?.focus();
   }
 
-  function closeNavigation() {
-    setMenuOpen(false);
-    setAccountOpen(false);
+  function handleSidebarKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
+    if (!menuOpen || event.key !== "Tab") return;
+
+    const focusable = Array.from(
+      sidebarRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      ) ?? []
+    );
+    if (focusable.length === 0) return;
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 
   async function signOut() {
     setSigningOut(true);
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
-    } catch {
-      // Always send the browser to the login page, even if logout timed out.
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) console.error("Sign-out request failed", response.status);
+    } catch (error) {
+      console.error("Sign-out request failed", error);
     }
     router.replace("/auth/login");
     router.refresh();
@@ -132,9 +190,16 @@ export function WorkspaceShell({
 
   return (
     <div className="workspace-frame">
-      <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
-        <Link href="/dashboard" className="brand-lockup" aria-label="WorkPulse overview">
-          <span className="brand-mark">W</span>
+      <aside
+        id="workspace-sidebar"
+        ref={sidebarRef}
+        className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}
+        aria-hidden={isMobile && !menuOpen}
+        inert={isMobile && !menuOpen}
+        onKeyDown={handleSidebarKeyDown}
+      >
+        <Link href="/dashboard" className="brand-lockup" aria-label="WorkPulse overview" onClick={closeNavigation}>
+          <span className="brand-mark" aria-hidden="true" />
           <span>workpulse</span>
         </Link>
         <div className="workspace-switcher">
@@ -143,7 +208,6 @@ export function WorkspaceShell({
             <strong>My workspace</strong>
             <small>{canViewDirectory(role) ? "Team workspace" : "Personal workspace"}</small>
           </span>
-          <ChevronDown size={15} aria-hidden="true" />
         </div>
         <p className="nav-caption">WORKSPACE</p>
         <nav className="side-nav" aria-label="Main navigation">
@@ -153,7 +217,7 @@ export function WorkspaceShell({
               <Link
                 key={href}
                 href={href}
-                onClick={() => setMenuOpen(false)}
+                onClick={closeNavigation}
                 className={`nav-link ${active ? "nav-link-active" : ""}`}
                 aria-current={active ? "page" : undefined}
               >
@@ -166,7 +230,7 @@ export function WorkspaceShell({
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-note">
-            <span className="note-icon"><Activity size={16} /></span>
+            <span className="note-icon"><Activity size={16} aria-hidden="true" /></span>
             <div><strong>Keep growing</strong><span>Small steps make lasting progress.</span></div>
           </div>
 
@@ -242,21 +306,25 @@ export function WorkspaceShell({
         </div>
       </aside>
       {menuOpen && (
-        <div
+        <button
+          type="button"
           className="mobile-menu-backdrop"
-          aria-label="Close menu"
+          aria-label="Close navigation"
           onClick={() => setMenuOpen(false)}
         />
       )}
       <div className="main-column">
         <header className="topbar">
           <button
+            ref={menuToggleRef}
             className="mobile-menu-toggle"
             type="button"
             aria-label={menuOpen ? "Close navigation" : "Open navigation"}
-            onClick={() => setMenuOpen(!menuOpen)}
+            aria-controls="workspace-sidebar"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((open) => !open)}
           >
-            {menuOpen ? <X size={20} /> : <Menu size={20} />}
+            {menuOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
           </button>
           <div className="breadcrumb">
             <span>Workspace</span>
@@ -266,17 +334,17 @@ export function WorkspaceShell({
           <div className="topbar-actions">
             <span className={`role-badge role-${role}`}>{ROLE_LABELS[role]}</span>
             <span className="secure-label"><span className="secure-dot" /> Private workspace</span>
-            <button className="icon-button" type="button" aria-label="Notifications" title="Notifications are coming soon">
-              <Bell size={18} />
-            </button>
-            <Link className="help-link" href="/settings">Settings <ArrowUpRight size={14} /></Link>
+            <Link className="help-link" href="/settings">Settings <ArrowUpRight size={14} aria-hidden="true" /></Link>
           </div>
         </header>
         <main className="workspace-main">
+          <Suspense fallback={null}>
+            <ForbiddenNotice />
+          </Suspense>
           <WorkspaceUserProvider userId={userId} role={role}>{children}</WorkspaceUserProvider>
         </main>
         <footer className="workspace-footer">
-          <span>WorkPulse</span>
+          <Link href="/dashboard">WorkPulse</Link>
           <span>Performance with purpose</span>
           <span>© {new Date().getFullYear()} WorkPulse</span>
         </footer>

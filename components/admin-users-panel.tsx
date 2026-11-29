@@ -41,10 +41,10 @@ export function AdminUsersPanel({ currentUserId }: { currentUserId: string }) {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: "success" | "error"; message: string } | null>(null);
 
-  function updateDraft(userId: string, patch: Partial<Draft>) {
+  function updateDraft(user: ManagedUser, patch: Partial<Draft>) {
     setDrafts((current) => {
-      const base = current[userId] ?? toDraft(data?.find((user) => user.id === userId)!);
-      return { ...current, [userId]: { ...base, ...patch } };
+      const base = current[user.id] ?? toDraft(user);
+      return { ...current, [user.id]: { ...base, ...patch } };
     });
   }
 
@@ -140,7 +140,7 @@ export function AdminUsersPanel({ currentUserId }: { currentUserId: string }) {
 
                 return (
                   <tr key={user.id}>
-                    <td>
+                    <td data-label="User">
                       <div className="person-cell">
                         <span className="person-avatar">{user.full_name.slice(0, 1).toUpperCase()}</span>
                         <span>
@@ -149,34 +149,34 @@ export function AdminUsersPanel({ currentUserId }: { currentUserId: string }) {
                         </span>
                       </div>
                     </td>
-                    <td>
+                    <td data-label="Role">
                       <select
                         aria-label={`Role for ${user.email}`}
                         value={draft.role}
                         disabled={isSelf}
-                        onChange={(event) => updateDraft(user.id, { role: event.target.value as UserRole })}
+                        onChange={(event) => updateDraft(user, { role: event.target.value as UserRole })}
                       >
                         <option value="admin">Administrator</option>
                         <option value="hr">HR partner</option>
                         <option value="employee">Employee</option>
                       </select>
                     </td>
-                    <td>
+                    <td data-label="Employee code">
                       <input
                         aria-label={`Employee code for ${user.email}`}
                         value={draft.employee_code}
                         maxLength={32}
                         placeholder="Not linked"
-                        onChange={(event) => updateDraft(user.id, { employee_code: event.target.value })}
+                        onChange={(event) => updateDraft(user, { employee_code: event.target.value })}
                       />
                     </td>
-                    <td>
+                    <td data-label="Status">
                       <label className="admin-active-toggle">
                         <input
                           type="checkbox"
                           checked={draft.is_active}
                           disabled={isSelf}
-                          onChange={(event) => updateDraft(user.id, { is_active: event.target.checked })}
+                          onChange={(event) => updateDraft(user, { is_active: event.target.checked })}
                         />
                         {draft.is_active ? "Active" : "Inactive"}
                       </label>
@@ -203,8 +203,7 @@ export function AdminUsersPanel({ currentUserId }: { currentUserId: string }) {
       <div className="settings-note">
         <ShieldCheck size={18} />
         <p>
-          Roles take effect on the next request. Seeded demo accounts are
-          re-synced to their documented roles on sign-in; create separate
+          Role changes take effect on the next request. Use named individual
           accounts for permanent role assignments.
         </p>
       </div>

@@ -4,6 +4,7 @@ Enterprise SaaS UI/UX Presentation Engine built with Streamlit & Plotly.
 """
 
 import json
+import logging
 import os
 from datetime import date, datetime, timedelta
 from html import escape
@@ -85,6 +86,28 @@ from auth_views import (
     render_logout_confirmation_page,
     go_to_home,
 )
+
+ENABLE_DEMO_SUITE = os.getenv("ENABLE_DEMO_SUITE", "false").lower() == "true"
+
+
+def _show_action_error(action: str, error: Exception) -> None:
+    """Show a safe message for expected errors; log unexpected details."""
+    if isinstance(error, ValueError) and str(error).strip():
+        st.error(str(error))
+        return
+    logging.exception("%s failed", action)
+    st.error(f"We couldn't {action}. Please try again or contact an administrator.")
+
+
+def _display(value: Any, fallback: str = "Not recorded") -> str:
+    """Render nullable database values without leaking 'None' or 'nan' to users."""
+    if value is None or value is pd.NA:
+        return fallback
+    if isinstance(value, float) and pd.isna(value):
+        return fallback
+    text = str(value).strip()
+    return text or fallback
+
 
 # Navigation Registry - Premium Enterprise SaaS Design
 NAV_ITEMS = {
@@ -705,7 +728,7 @@ def _employee_dashboard(
             st.plotly_chart(apply_chart_style(fig), use_container_width=True)
         elif not emp_assessments.empty:
             single_score = float(emp_assessments.iloc[0]["overall_score"])
-            st.info(f"You have 1 recorded evaluation with score **{single_score:.1f} / 100** ({_get_category(single_score)}). Historical trajectory graphs will populate across multiple review cycles.")
+            st.info(f"You have 1 recorded evaluation with score **{single_score:.1f} / 100** ({_get_category(single_score)}). A trend chart appears after a second review cycle is recorded.")
         else:
             render_empty_state("No Review Trajectory", "Previous cycle data will appear here.")
 
@@ -1343,13 +1366,18 @@ def _employees_page(employees: pd.DataFrame, assessments: pd.DataFrame) -> None:
             submitted = st.form_submit_button("Save Employee Profile", type="primary")
 
         if submitted:
-            try:
-                create_employee(code, name, department, designation, joining_date, status, experience)
-                st.session_state.employee_form_open = False
-                st.success(f"Profile created for {name} ({code}).")
-                st.rerun()
-            except Exception as error:
-                st.error(f"Could not save profile: {error}")
+            if not code.strip() or not name.strip():
+                st.error("Employee ID and full name are required.")
+            elif not department:
+                st.error("Choose a department for this employee.")
+            else:
+                try:
+                    create_employee(code, name, department, designation, joining_date, status, experience)
+                    st.session_state.employee_form_open = False
+                    st.success(f"Profile created for {name} ({code}).")
+                    st.rerun()
+                except Exception as error:
+                    _show_action_error("save this employee profile", error)
 
     # Bulk Import Dataset Expander
     with st.expander("📁  Bulk Import Dataset (CSV/Excel)", expanded=False):
@@ -1385,10 +1413,10 @@ def _employees_page(employees: pd.DataFrame, assessments: pd.DataFrame) -> None:
                             st.success(f"Import complete! {inserted_count:,} new employees added, {skipped_count:,} existing employees updated with new performance records.")
                             st.rerun()
                         except Exception as import_error:
-                            st.error(f"Import failed: {import_error}")
+                            _show_action_error("import this dataset", import_error)
 
             except Exception as e:
-                st.error(f"Could not read file: {e}")
+                _show_action_error("read this file", e)
 
     if employees.empty:
         render_empty_state("No Employees in System", "Register your first employee above to populate the directory.")
@@ -1505,7 +1533,7 @@ def _employees_page(employees: pd.DataFrame, assessments: pd.DataFrame) -> None:
                 st.success("Profile updated successfully.")
                 st.rerun()
             except Exception as error:
-                st.error(f"Could not update profile: {error}")
+                _show_action_error("update this profile", error)
 
     with st.expander("Update Operational Metrics (ML inputs)"):
         st.caption(
@@ -1546,7 +1574,7 @@ def _employees_page(employees: pd.DataFrame, assessments: pd.DataFrame) -> None:
                 st.success("Operational metrics updated. Predictive models will use the new values.")
                 st.rerun()
             except Exception as error:
-                st.error(f"Could not update metrics: {error}")
+                _show_action_error("update these review metrics", error)
 
     if require_role("admin"):
         with st.expander("Delete Employee Profile"):
@@ -1565,7 +1593,7 @@ def _employees_page(employees: pd.DataFrame, assessments: pd.DataFrame) -> None:
                     st.success("Employee record deleted.")
                     st.rerun()
                 except Exception as error:
-                    st.error(f"Could not delete: {error}")
+                    _show_action_error("delete this employee", error)
 
 
 # =============================================================================
@@ -1592,13 +1620,18 @@ def _periods_page(periods: pd.DataFrame, assessments: pd.DataFrame) -> None:
             submitted = st.form_submit_button("Create Cycle", type="primary")
 
         if submitted:
-            try:
-                save_period(name, start, end, status)
-                st.session_state.period_form_open = False
-                st.success("Review cycle established.")
-                st.rerun()
-            except Exception as error:
-                st.error(f"Could not create cycle: {error}")
+            if not name.strip():
+                st.error("Enter a name for the review cycle.")
+            elif end < start:
+                st.error("The end date must be on or after the start date.")
+            else:
+                try:
+                    save_period(name, start, end, status)
+                    st.session_state.period_form_open = False
+                    st.success("Review cycle established.")
+                    st.rerun()
+                except Exception as error:
+                    _show_action_error("create this review cycle", error)
 
     if periods.empty:
         render_empty_state("No Review Cycles Configured", "Establish a performance review cycle above to begin evaluating workforce members.")
@@ -1632,12 +1665,17 @@ def _periods_page(periods: pd.DataFrame, assessments: pd.DataFrame) -> None:
             saved = st.form_submit_button("Update Cycle", type="primary")
 
         if saved:
-            try:
-                save_period(p_name, p_start, p_end, p_stat, int(selected_p.period_id))
-                st.success("Review cycle updated.")
-                st.rerun()
-            except Exception as error:
-                st.error(f"Could not update cycle: {error}")
+            if not p_name.strip():
+                st.error("Enter a name for the review cycle.")
+            elif p_end < p_start:
+                st.error("The end date must be on or after the start date.")
+            else:
+                try:
+                    save_period(p_name, p_start, p_end, p_stat, int(selected_p.period_id))
+                    st.success("Review cycle updated.")
+                    st.rerun()
+                except Exception as error:
+                    _show_action_error("update this review cycle", error)
 
     with st.expander("Delete Review Cycle"):
         selected_del_label = st.selectbox("Select Cycle to Delete", list(period_options.keys()), key="del_cycle_sel")
@@ -1652,7 +1690,7 @@ def _periods_page(periods: pd.DataFrame, assessments: pd.DataFrame) -> None:
                     st.success("Cycle deleted.")
                     st.rerun()
                 except Exception as error:
-                    st.error(f"Could not delete: {error}")
+                    _show_action_error("delete this review cycle", error)
 
 
 # =============================================================================
@@ -1696,7 +1734,7 @@ def _areas_page(areas: pd.DataFrame) -> None:
             st.success("KPI framework and weights saved successfully.")
             st.rerun()
         except Exception as error:
-            st.error(f"Could not save framework: {error}")
+            _show_action_error("save the KPI framework", error)
 
 
 # =============================================================================
@@ -1793,6 +1831,8 @@ def _assessments_page(
             if submitted:
                 if not reviewer.strip():
                     st.error("Please specify the reviewer name.")
+                elif not comments.strip():
+                    st.error("Add written feedback before submitting this review.")
                 else:
                     try:
                         save_assessment(
@@ -1807,7 +1847,7 @@ def _assessments_page(
                         st.success("Performance review submitted and logged to employee history.")
                         st.rerun()
                     except Exception as error:
-                        st.error(f"Could not save assessment: {error}")
+                        _show_action_error("save this assessment", error)
 
     # History & Search
     _section_heading("Assessment History", "Filter, inspect, and export verified employee reviews")
@@ -2010,7 +2050,7 @@ def _predictions_page(employees: pd.DataFrame) -> None:
         with st.spinner("Training Decision Tree and Random Forest classifiers on held-out test split…"):
             results, pipelines = _train_models(labelled)
     except Exception as error:
-        st.error(f"Model training encountered an error: {error}")
+        _show_action_error("train the selected models", error)
         return
 
     # Model Evaluation Benchmark Section
@@ -2119,7 +2159,7 @@ def _predictions_page(employees: pd.DataFrame) -> None:
 
             st.markdown(
                 f"""
-                <div class="wp-decision-result">
+                <div class="wp-decision-result" role="status" aria-live="polite">
                     <div class="wp-decision-result-left">
                         <small>MODEL FORECAST ({selected_model})</small>
                         <strong>{escape(pred_tier)}</strong>
@@ -2153,7 +2193,7 @@ def _predictions_page(employees: pd.DataFrame) -> None:
                 st.dataframe(output["contributions"], hide_index=True, use_container_width=True)
 
         except Exception as error:
-            st.error(f"Inference pipeline failed: {error}")
+            _show_action_error("complete this prediction", error)
 
 
 # =============================================================================
@@ -2274,14 +2314,14 @@ def _notifications_page(employees: pd.DataFrame, assessments: pd.DataFrame) -> N
                     f"""
                     <div class="wp-card" style="margin-bottom:0.75rem;">
                         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap;">
-                            <strong style="color:var(--wp-navy);">{escape(str(row.period_name))}</strong>
+                            <strong style="color:var(--wp-navy);">{escape(_display(row.period_name, "Review cycle not recorded"))}</strong>
                             <span>{render_status_badge(_get_category(float(row.overall_score)))}</span>
                         </div>
                         <div style="font-size:0.75rem; color:var(--wp-text-muted); margin-top:0.2rem;">
-                            {escape(str(row.assessment_date))} · Reviewer: {escape(str(row.reviewer))} · Score: {float(row.overall_score):.1f}/100
+                            {escape(_display(row.assessment_date))} · Reviewer: {escape(_display(row.reviewer, "Reviewer not recorded"))} · Score: {float(row.overall_score):.1f}/100
                         </div>
                         <p style="margin:0.5rem 0 0 0; color:var(--wp-text-secondary); font-size:0.875rem;">
-                            {escape(str(row.comments or 'No written feedback was attached to this review.'))}
+                            {escape(_display(row.comments, "No written feedback was attached to this review."))}
                         </p>
                     </div>
                     """,
@@ -2306,10 +2346,10 @@ def _notifications_page(employees: pd.DataFrame, assessments: pd.DataFrame) -> N
                     f"""
                     <div class="wp-card" style="margin-bottom:0.75rem;">
                         <div style="display:flex; justify-content:space-between; align-items:center;">
-                            <strong style="color:var(--wp-navy);">{escape(str(notif.title))}</strong>
+                            <strong style="color:var(--wp-navy);">{escape(_display(notif.title, "Notification"))}</strong>
                             <span style="font-size:0.75rem; color:var(--wp-text-muted);">{escape(str(notif.created_at))}</span>
                         </div>
-                        <p style="margin:0.35rem 0 0 0; color:var(--wp-text-secondary); font-size:0.875rem;">{escape(str(notif.message))}</p>
+                        <p style="margin:0.35rem 0 0 0; color:var(--wp-text-secondary); font-size:0.875rem;">{escape(_display(notif.message, "No details were recorded for this event."))}</p>
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -2336,7 +2376,7 @@ def _notifications_page(employees: pd.DataFrame, assessments: pd.DataFrame) -> N
 
     _section_heading("Pending Review Queue", "Active staff members awaiting evaluations in open cycles")
     if pending.empty:
-        st.success("All active staff members in open review cycles have been evaluated.")
+        st.info("There are no pending reviews right now.")
     else:
         st.dataframe(
             pending[["employee_code", "employee_name", "department", "period_name", "end_date"]].rename(
@@ -2365,10 +2405,10 @@ def _notifications_page(employees: pd.DataFrame, assessments: pd.DataFrame) -> N
                 f"""
                 <div class="wp-card" style="margin-bottom:0.75rem;">
                     <div style="display:flex; justify-content:space-between; align-items:center;">
-                        <strong style="color:var(--wp-navy);">{escape(str(notif.title))}</strong>
+                        <strong style="color:var(--wp-navy);">{escape(_display(notif.title, "Notification"))}</strong>
                         <span style="font-size:0.75rem; color:var(--wp-text-muted);">{escape(str(notif.created_at))}</span>
                     </div>
-                    <p style="margin:0.35rem 0 0 0; color:var(--wp-text-secondary); font-size:0.875rem;">{escape(str(notif.message))}</p>
+                    <p style="margin:0.35rem 0 0 0; color:var(--wp-text-secondary); font-size:0.875rem;">{escape(_display(notif.message, "No details were recorded for this event."))}</p>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -2405,7 +2445,7 @@ def _user_management_page() -> None:
         "Self-service registrations stay inactive until an administrator approves them",
     )
     if not pending_users:
-        st.success("No pending access requests. All registered accounts have been processed.")
+        st.info("There are no pending access requests right now.")
     else:
         for pending in pending_users:
             p1, p2, p3 = st.columns([5, 1.1, 1.1], vertical_alignment="center")
@@ -2414,7 +2454,7 @@ def _user_management_page() -> None:
                     f"""
                     <div style="padding:0.35rem 0;">
                         <strong style="color:var(--wp-navy);">{escape(str(pending.get('full_name') or 'Unnamed'))}</strong>
-                        <span style="font-size:0.8125rem; color:var(--wp-text-secondary);"> · {escape(str(pending.get('email')))}</span>
+                        <span style="font-size:0.8125rem; color:var(--wp-text-secondary);"> · {escape(_display(pending.get('email'), "Email not recorded"))}</span>
                         <div style="font-size:0.72rem; color:var(--wp-text-muted); margin-top:0.15rem;">
                             Requested {escape(str(pending.get('created_at') or '—'))[:19][:19]}
                             · Linked employee: {escape(str(pending.get('employee_name') or 'Not linked'))}
@@ -2497,10 +2537,12 @@ def _user_management_page() -> None:
                 disabled=is_self,
                 help="You cannot deactivate your own account.",
             )
+            linked_id = selected.get("employee_id")
+            id_part = f" (ID {int(linked_id)})" if linked_id is not None else ""
             st.caption(
                 "Employee profile link: "
-                + (str(selected.get("employee_name") or "Not linked"))
-                + f" (ID {selected.get('employee_id')})"
+                + str(selected.get("employee_name") or "Not linked")
+                + id_part
             )
             save_user = st.form_submit_button("Save Changes", type="primary")
 
@@ -2527,14 +2569,17 @@ def _user_management_page() -> None:
                     st.success("Account updated successfully.")
                     st.rerun()
                 else:
-                    st.error("No changes were applied. Verify the account still exists.")
+                    st.error(
+                        f"No changes were saved for {edit_email.strip().lower()}. "
+                        "The account may have been removed by another administrator."
+                    )
             except Exception as error:
-                st.error(f"Could not update account: {error}")
+                _show_action_error("update this account", error)
 
         if not is_self:
             with st.expander("Delete Account"):
                 st.warning(
-                    f"Deleting **{selected.get('email')}** permanently removes workspace access. "
+                    f"Deleting **{_display(selected.get('email'), 'this account')}** permanently removes workspace access. "
                     "The linked employee profile and assessments are not deleted."
                 )
                 confirm_delete = st.checkbox(
@@ -2606,7 +2651,7 @@ def _user_management_page() -> None:
                 )
                 st.rerun()
             except Exception as error:
-                st.error(f"Failed to create account: {error}")
+                _show_action_error("create this account", error)
 
     # ------------------------------------------------------------------
     # Audit trail
@@ -2658,32 +2703,35 @@ def _settings_page() -> None:
             st.success("Workspace preferences updated.")
             st.rerun()
         except Exception as error:
-            st.error(f"Could not update preferences: {error}")
+            _show_action_error("update workspace preferences", error)
 
-    # Demonstration Suite
-    _section_heading("Viva Demonstration & Evaluation Suite", "Seed realistic demonstration review cycles and assessment records with one click")
-    st.markdown(
-        """
-        <div class="wp-card">
-            <p style="margin:0 0 1rem 0; color:var(--wp-text-secondary); font-size:0.875rem;">
-                When presenting WorkPulse to evaluators, professors, or stakeholders, click below to populate authentic review cycles, weighted assessments across multiple departments, and performance trajectories. You can clear demonstration records at any time.
-            </p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    # Demonstration Suite (explicit opt-in; never enabled in production by default)
+    if ENABLE_DEMO_SUITE:
+        _section_heading("Review Data Tools", "Seed or clear synthetic review records in a local evaluation workspace")
+        st.markdown(
+            """
+            <div class="wp-card">
+                <p style="margin:0 0 1rem 0; color:var(--wp-text-secondary); font-size:0.875rem;">
+                    These tools create or remove synthetic review records. They are intended for local evaluation only and should remain disabled in production.
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-    c1, c2, _ = st.columns([2.5, 2.5, 5])
-    with c1:
-        if st.button("⚡ Seed Demo Review Cycle", type="primary", use_container_width=True):
-            count = seed_demo_review_cycle()
-            st.success(f"Successfully generated {count} demonstration assessments across review cycles!")
-            st.rerun()
-    with c2:
-        if st.button("🗑 Reset Demonstration Data", use_container_width=True):
-            del_count = clear_demo_assessments()
-            st.info(f"Cleared {del_count} demonstration assessment records.")
-            st.rerun()
+        c1, c2, _ = st.columns([2.5, 2.5, 5])
+        with c1:
+            confirm_seed = st.checkbox("I understand this adds synthetic records to the workspace.")
+            if st.button("Seed Demo Review Cycle", type="primary", use_container_width=True, disabled=not confirm_seed):
+                count = seed_demo_review_cycle()
+                st.success(f"Added {count} demonstration assessments across review cycles.")
+                st.rerun()
+        with c2:
+            confirm_reset = st.checkbox("I understand this removes demonstration assessment records.")
+            if st.button("Reset Demonstration Data", use_container_width=True, disabled=not confirm_reset):
+                del_count = clear_demo_assessments()
+                st.info(f"Cleared {del_count} demonstration assessment records.")
+                st.rerun()
 
     _section_heading("System Diagnostics & SQLite Status")
     db_size = os.path.getsize(DB_PATH) if os.path.exists(DB_PATH) else 0

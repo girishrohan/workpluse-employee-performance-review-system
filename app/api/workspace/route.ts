@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
-import { getDb, insertEmployee, type Database } from '@/lib/db/client';
+import { getDb, insertEmployee, type Database, type SqlParam } from '@/lib/db/client';
 import { requireApiUser } from '@/lib/auth/api-guard';
 import { getDataScope, employeeScopeSql } from '@/lib/auth/scope';
 
@@ -22,43 +22,90 @@ function safeDate(value: unknown): string | null {
   return Number.isNaN(parsed.getTime()) ? null : raw;
 }
 
+type DbRow = Record<string, unknown>;
+
+type EmployeeView = {
+  id: string;
+  employee_code: string;
+  full_name: string;
+  email: string;
+  department: string;
+  job_title: string;
+  status: "Active" | "On leave" | "Inactive";
+  hire_date: string | null;
+  created_at: string | null;
+};
+
+type CycleView = {
+  id: string;
+  name: string;
+  starts_on: string | null;
+  ends_on: string | null;
+  status: "Draft" | "Active" | "Completed";
+  created_at: string | null;
+};
+
+type AssessmentView = {
+  id: string;
+  employee_id: string;
+  cycle_id: string;
+  reviewer: string;
+  overall_score: number;
+  feedback: string;
+  created_at: string | null;
+};
+
+function asText(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const text = String(value).trim();
+  return text || null;
+}
+
+function errorMessage(error: unknown): string | null {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null && "message" in error) {
+    return asText((error as { message: unknown }).message);
+  }
+  return null;
+}
+
 // Transform database employee to UI format
-function transformEmployee(row: any): any {
+function transformEmployee(row: DbRow): EmployeeView {
   return {
-    id: row.employee_id?.toString() ?? row.id,
-    employee_code: row.employee_code,
-    full_name: row.employee_name ?? row.full_name,
-    email: row.email,
-    department: row.department,
-    job_title: row.designation ?? row.job_title,
-    status: row.status ?? 'Active',
+    id: asText(row.employee_id) ?? asText(row.id) ?? "",
+    employee_code: asText(row.employee_code) ?? "",
+    full_name: asText(row.employee_name ?? row.full_name) ?? "Name not available",
+    email: asText(row.email) ?? "",
+    department: asText(row.department) ?? "",
+    job_title: asText(row.designation ?? row.job_title) ?? "",
+    status: (asText(row.status) ?? "Active") as EmployeeView["status"],
     hire_date: safeDate(row.hire_date ?? row.joining_date),
-    created_at: safeDate(row.created_at)
+    created_at: safeDate(row.created_at),
   };
 }
 
 // Transform database cycle to UI format
-function transformCycle(row: any): any {
+function transformCycle(row: DbRow): CycleView {
   return {
-    id: row.period_id?.toString() ?? row.id,
-    name: row.name,
+    id: asText(row.period_id) ?? asText(row.id) ?? "",
+    name: asText(row.name) ?? "Review cycle",
     starts_on: safeDate(row.start_date ?? row.starts_on),
     ends_on: safeDate(row.end_date ?? row.ends_on),
-    status: row.status ?? 'Active',
-    created_at: safeDate(row.created_at)
+    status: (asText(row.status) ?? "Active") as CycleView["status"],
+    created_at: safeDate(row.created_at),
   };
 }
 
 // Transform database assessment to UI format
-function transformAssessment(row: any): any {
+function transformAssessment(row: DbRow): AssessmentView {
   return {
-    id: row.assessment_id?.toString() ?? row.id,
-    employee_id: row.employee_id?.toString() ?? row.employee_id,
-    cycle_id: row.period_id?.toString() ?? row.cycle_id,
-    reviewer: row.reviewer,
-    overall_score: row.overall_score,
-    feedback: row.comments ?? row.feedback,
-    created_at: safeDate(row.created_at)
+    id: asText(row.assessment_id) ?? asText(row.id) ?? "",
+    employee_id: asText(row.employee_id) ?? "",
+    cycle_id: asText(row.period_id ?? row.cycle_id) ?? "",
+    reviewer: asText(row.reviewer) ?? "",
+    overall_score: Number(row.overall_score ?? 0),
+    feedback: asText(row.comments ?? row.feedback) ?? "",
+    created_at: safeDate(row.created_at),
   };
 }
 
@@ -72,15 +119,15 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams;
     const type = searchParams.get('type') || 'all';
 
-    let employees: any[] = [];
-    let cycles: any[] = [];
-    let assessments: any[] = [];
+    let employees: EmployeeView[] = [];
+    let cycles: CycleView[] = [];
+    let assessments: AssessmentView[] = [];
 
     // Employees see only their own record (and direct reports), never the
     // whole organisation directory.
     if (type === 'all' || type === 'employees') {
       const employeeScope = employeeScopeSql(scope);
-      const rows = await db.all(
+      const rows = await db.all<DbRow[]>(
         `SELECT * FROM employees ${employeeScope.clause} ORDER BY created_at DESC`,
         ...employeeScope.args
       );
@@ -89,7 +136,7 @@ export async function GET(request: NextRequest) {
 
     // Review cycles are workspace-wide reference data and safe for all roles.
     if (type === 'all' || type === 'cycles') {
-      const rows = await db.all(`
+      const rows = await db.all<DbRow[]>(`
         SELECT * FROM performance_periods
         ORDER BY start_date DESC
       `);
@@ -99,7 +146,7 @@ export async function GET(request: NextRequest) {
     // Assessments are private: employees may only read their own reviews.
     if (type === 'all' || type === 'assessments') {
       const assessmentScope = employeeScopeSql(scope);
-      const rows = await db.all(
+      const rows = await db.all<DbRow[]>(
         `SELECT * FROM assessments ${assessmentScope.clause} ORDER BY created_at DESC`,
         ...assessmentScope.args
       );
@@ -119,7 +166,7 @@ export async function POST(request: NextRequest) {
     if (auth.response) return auth.response;
 
     const body = await request.json();
-    const { action, data, ...rest } = body;
+    const { action, data } = body;
 
     const db = await getDb();
 
@@ -138,7 +185,7 @@ export async function POST(request: NextRequest) {
     if (action === 'create-employee') {
       const { employee_code, full_name, email, department, job_title, status, hire_date } = data;
       if (!employee_code || !full_name || !department) {
-        return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+        return NextResponse.json({ error: 'Enter an employee ID, full name, and department before saving.' }, { status: 400 });
       }
       
       const existing = await db.get(
@@ -165,9 +212,12 @@ export async function POST(request: NextRequest) {
     if (action === 'create-cycle') {
       const { name, starts_on, ends_on, status } = data;
       if (!name || !starts_on || !ends_on) {
-        return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+        return NextResponse.json({ error: 'Enter a cycle name, start date, and end date before saving.' }, { status: 400 });
       }
-      
+      if (ends_on < starts_on) {
+        return NextResponse.json({ error: 'The end date must be on or after the start date.' }, { status: 400 });
+      }
+
       const id = randomUUID();
       const createdAt = new Date().toISOString();
       
@@ -184,28 +234,33 @@ export async function POST(request: NextRequest) {
     if (action === 'create-assessment') {
       const { employee_id, cycle_id, reviewer, overall_score, feedback } = data;
       if (!employee_id || !cycle_id || !reviewer) {
-        return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+        return NextResponse.json({ error: 'Choose an employee and cycle, and enter a reviewer before saving.' }, { status: 400 });
       }
-      
+      const score = Number(overall_score);
+      if (!Number.isFinite(score) || score < 0 || score > 100) {
+        return NextResponse.json({ error: 'Score must be between 0 and 100.' }, { status: 400 });
+      }
+
       const id = randomUUID();
       const createdAt = new Date().toISOString();
       
       await db.run(`
         INSERT INTO assessments (assessment_id, employee_id, period_id, reviewer, overall_score, comments, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-      `, id, employee_id, cycle_id, reviewer, overall_score, feedback, createdAt);
-      
+      `, id, employee_id, cycle_id, reviewer, score, feedback, createdAt);
+
       const assessment = await db.get('SELECT * FROM assessments WHERE assessment_id = ?', id);
       return NextResponse.json({ assessment });
     }
     
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Workspace action error:', error);
-    if (error.message?.includes('UNIQUE constraint') || error.message?.includes('already exists')) {
+    const message = errorMessage(error);
+    if (message?.includes('UNIQUE constraint') || message?.includes('already exists')) {
       return NextResponse.json({ error: 'Employee ID or code already exists' }, { status: 409 });
     }
-    return NextResponse.json({ error: 'Failed to execute action' }, { status: 500 });
+    return NextResponse.json({ error: "The workspace couldn't complete that change. Please try again." }, { status: 500 });
   }
 }
 
@@ -235,7 +290,7 @@ export async function PUT(request: NextRequest) {
       const { status, name, starts_on, ends_on } = rest;
       
       const updates: string[] = [];
-      const values: any[] = [];
+      const values: SqlParam[] = [];
       
       if (status !== undefined) {
         updates.push('status = ?');
@@ -403,8 +458,8 @@ async function seedDatabase(db: Database) {
   }
 
   // Get employee IDs for assessments
-  const employeeRows = await db.all('SELECT employee_id, employee_code FROM employees');
-  const periodRows = await db.all('SELECT period_id, name FROM performance_periods WHERE status = "Active" OR status = "Completed"');
+  const employeeRows = await db.all<DbRow[]>('SELECT employee_id, employee_code FROM employees');
+  const periodRows = await db.all<DbRow[]>('SELECT period_id, name FROM performance_periods WHERE status = "Active" OR status = "Completed"');
 
   // Insert some sample assessments
   const sampleAssessments = [
@@ -413,13 +468,15 @@ async function seedDatabase(db: Database) {
   ];
 
   for (const assessment of sampleAssessments) {
-    const emp = employeeRows.find((e: any) => e.employee_code === assessment.employee_code);
-    const cycle = periodRows.find((c: any) => c.name === assessment.cycle_name);
-    if (emp && cycle) {
+    const emp = employeeRows.find((e) => asText(e.employee_code) === assessment.employee_code);
+    const cycle = periodRows.find((c) => asText(c.name) === assessment.cycle_name);
+    const employeeId = asText(emp?.employee_id);
+    const periodId = asText(cycle?.period_id);
+    if (employeeId && periodId) {
       await db.run(`
         INSERT INTO assessments (assessment_id, employee_id, period_id, reviewer, overall_score, comments, created_at)
         VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-      `, randomUUID(), emp.employee_id, cycle.period_id, assessment.reviewer, assessment.overall_score, assessment.comments);
+      `, randomUUID(), employeeId, periodId, assessment.reviewer, assessment.overall_score, assessment.comments);
     }
   }
 

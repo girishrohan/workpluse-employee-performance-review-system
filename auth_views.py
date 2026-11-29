@@ -5,6 +5,7 @@ Architected with an asymmetric split-screen layout (60% brand / 40% auth),
 premium visual identity, and zero-compromise security validation.
 """
 
+import os
 from datetime import datetime
 from html import escape
 
@@ -22,6 +23,8 @@ from auth.auth_service import (
     register_pending_user,
     log_audit,
 )
+
+SHOW_DEMO_CREDENTIALS = os.getenv("SHOW_DEMO_CREDENTIALS", "false").lower() == "true"
 
 
 def _on_quick_fill(email: str, password: str, role_name: str) -> None:
@@ -1471,15 +1474,19 @@ def render_login_page() -> None:
     # RIGHT PANEL — ENTERPRISE AUTHENTICATION PANEL
     # =========================================================================
     with right_col:
-        # Check role from query parameters for dynamic context adaptation
+        # Demo profiles and credentials are opt-in for local evaluation only.
         query_role = st.query_params.get("role", "").lower().strip()
-        role_demo = {
+        demo_profiles = {
             "admin": ("admin@workpulse.local", "Admin@WorkPulse2024", "Administrator"),
             "hr": ("hr@workpulse.local", "Hr@WorkPulse2024", "HR Manager"),
             "employee": ("employee@workpulse.local", "Emp@WorkPulse2024", "Employee"),
-        }.get(query_role, ("admin@workpulse.local", "Admin@WorkPulse2024", "Administrator"))
+        }
+        role_demo = (
+            demo_profiles.get(query_role, demo_profiles["admin"])
+            if SHOW_DEMO_CREDENTIALS
+            else ("", "", "Secure access")
+        )
 
-        # Default credentials initialization if not yet set
         if "login_email_input" not in st.session_state:
             st.session_state["login_email_input"] = role_demo[0]
         if "login_password_input" not in st.session_state:
@@ -1487,9 +1494,17 @@ def render_login_page() -> None:
         if "active_role_badge" not in st.session_state:
             st.session_state["active_role_badge"] = role_demo[2]
 
-        active_badge_label = st.session_state.get("active_role_badge", "Administrator")
+        active_badge_label = st.session_state.get("active_role_badge", "Secure access")
 
         # Top Heading Area with Logo & Enterprise Identity
+        role_selector_html = (
+            f'<div class="wp-role-selector-header">'
+            f'<span class="wp-role-selector-title">QUICK EVALUATION PROFILES (1-CLICK FILL)</span>'
+            f'<span class="wp-role-active-badge">{escape(active_badge_label)}</span>'
+            f'</div>'
+            if SHOW_DEMO_CREDENTIALS
+            else ""
+        )
         st.html(f"""
         <div class="wp-auth-panel-wrapper">
             <div class="wp-auth-top-brand">
@@ -1506,42 +1521,40 @@ def render_login_page() -> None:
                 <h1 class="wp-auth-header-title">Welcome back</h1>
                 <p class="wp-auth-header-sub">Sign in to continue to your workspace.</p>
             </div>
-            <div class="wp-role-selector-header">
-                <span class="wp-role-selector-title">QUICK EVALUATION PROFILES (1-CLICK FILL)</span>
-                <span class="wp-role-active-badge">{escape(active_badge_label)}</span>
-            </div>
+            {role_selector_html}
         </div>
         """)
 
-        # 1-Click Demo Evaluation Profiles Switcher
-        col_adm, col_hr, col_emp = st.columns(3)
-        with col_adm:
-            st.button(
-                "🔑 Admin",
-                key="btn_quick_admin",
-                use_container_width=True,
-                help="Autofill Administrator credentials",
-                on_click=_on_quick_fill,
-                args=("admin@workpulse.local", "Admin@WorkPulse2024", "Administrator"),
-            )
-        with col_hr:
-            st.button(
-                "💼 HR Manager",
-                key="btn_quick_hr",
-                use_container_width=True,
-                help="Autofill HR Manager credentials",
-                on_click=_on_quick_fill,
-                args=("hr@workpulse.local", "Hr@WorkPulse2024", "HR Manager"),
-            )
-        with col_emp:
-            st.button(
-                "👤 Employee",
-                key="btn_quick_emp",
-                use_container_width=True,
-                help="Autofill Employee credentials",
-                on_click=_on_quick_fill,
-                args=("employee@workpulse.local", "Emp@WorkPulse2024", "Employee"),
-            )
+        # 1-Click Demo Evaluation Profiles Switcher (local evaluation only)
+        if SHOW_DEMO_CREDENTIALS:
+            col_adm, col_hr, col_emp = st.columns(3)
+            with col_adm:
+                st.button(
+                    "🔑 Admin",
+                    key="btn_quick_admin",
+                    use_container_width=True,
+                    help="Autofill Administrator credentials",
+                    on_click=_on_quick_fill,
+                    args=demo_profiles["admin"],
+                )
+            with col_hr:
+                st.button(
+                    "💼 HR Manager",
+                    key="btn_quick_hr",
+                    use_container_width=True,
+                    help="Autofill HR Manager credentials",
+                    on_click=_on_quick_fill,
+                    args=demo_profiles["hr"],
+                )
+            with col_emp:
+                st.button(
+                    "👤 Employee",
+                    key="btn_quick_emp",
+                    use_container_width=True,
+                    help="Autofill Employee credentials",
+                    on_click=_on_quick_fill,
+                    args=demo_profiles["employee"],
+                )
 
         # Primary Authentication Form
         with st.form("login_form", clear_on_submit=False):
@@ -1617,33 +1630,34 @@ def render_login_page() -> None:
                         st.session_state.auth_page = "change_password"
                     st.rerun()
 
-        # Configured Evaluation Accounts Reference Drawer
-        st.html("""
-        <div class="wp-auth-eval-drawer">
-            <div class="wp-auth-eval-head">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
-                     stroke="currentColor" stroke-width="2.5"
-                     stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="10"/>
-                    <line x1="12" y1="16" x2="12" y2="12"/>
-                    <line x1="12" y1="8" x2="12.01" y2="8"/>
-                </svg>
-                <span>Configured Evaluation Accounts</span>
+        # Configured Evaluation Accounts Reference Drawer (local evaluation only)
+        if SHOW_DEMO_CREDENTIALS:
+            st.html("""
+            <div class="wp-auth-eval-drawer">
+                <div class="wp-auth-eval-head">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none"
+                         stroke="currentColor" stroke-width="2.5"
+                         stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="10"/>
+                        <line x1="12" y1="16" x2="12" y2="12"/>
+                        <line x1="12" y1="8" x2="12.01" y2="8"/>
+                    </svg>
+                    <span>Configured Evaluation Accounts</span>
+                </div>
+                <div class="wp-auth-eval-item">
+                    <span class="wp-auth-eval-role">Administrator</span>
+                    <span class="wp-auth-eval-code">admin@workpulse.local · Admin@WorkPulse2024</span>
+                </div>
+                <div class="wp-auth-eval-item">
+                    <span class="wp-auth-eval-role">HR Manager</span>
+                    <span class="wp-auth-eval-code">hr@workpulse.local · Hr@WorkPulse2024</span>
+                </div>
+                <div class="wp-auth-eval-item">
+                    <span class="wp-auth-eval-role">Employee</span>
+                    <span class="wp-auth-eval-code">employee@workpulse.local · Emp@WorkPulse2024</span>
+                </div>
             </div>
-            <div class="wp-auth-eval-item">
-                <span class="wp-auth-eval-role">Administrator</span>
-                <span class="wp-auth-eval-code">admin@workpulse.local · Admin@WorkPulse2024</span>
-            </div>
-            <div class="wp-auth-eval-item">
-                <span class="wp-auth-eval-role">HR Manager</span>
-                <span class="wp-auth-eval-code">hr@workpulse.local · Hr@WorkPulse2024</span>
-            </div>
-            <div class="wp-auth-eval-item">
-                <span class="wp-auth-eval-role">Employee</span>
-                <span class="wp-auth-eval-code">employee@workpulse.local · Emp@WorkPulse2024</span>
-            </div>
-        </div>
-        """)
+            """)
 
 
 # ---------------------------------------------------------------------------
@@ -1682,10 +1696,6 @@ def render_register_page() -> None:
 
         if st.session_state.pop("registration_success", False):
             st.success("Access request submitted successfully. An administrator will review it shortly.")
-            st.info(
-                "Demo tip: sign in as **admin@workpulse.local** and open **User Management** "
-                "to approve the new account."
-            )
             if st.button("← Back to Sign In", key="register_done_login", use_container_width=True):
                 st.session_state.auth_page = "login"
                 st.rerun()

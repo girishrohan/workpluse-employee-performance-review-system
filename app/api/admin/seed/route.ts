@@ -1,11 +1,11 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import { getDb, insertEmployee } from '@/lib/db/client';
 import { requireApiUser } from '@/lib/auth/api-guard';
 
 // Admin seed endpoint - restores sample data for dashboard
 // Only accessible by admin users (checked via custom session)
-export async function POST(request: NextRequest) {
+export async function POST() {
   try {
     // Fresh DB-backed admin check; a stale/deactivated admin cookie is rejected.
     const auth = await requireApiUser(['admin']);
@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
 
 async function seedDatabase() {
   const db = await getDb();
-  const results: Record<string, any> = {};
+  const results: Record<string, string> = {};
 
   // 1. Create employees table if not exists with correct schema
   await db.run(`
@@ -120,8 +120,14 @@ async function seedDatabase() {
   results.cycles = 'ok';
 
   // 6. Get employee IDs for assessments
-  const employeeRows = await db.all('SELECT employee_id, employee_code FROM employees');
-  const periodRows = await db.all('SELECT period_id, name FROM performance_periods WHERE status = "Active" OR status = "Completed"');
+  type LookupRow = {
+    employee_id?: unknown;
+    employee_code?: unknown;
+    period_id?: unknown;
+    name?: unknown;
+  };
+  const employeeRows = await db.all<LookupRow[]>('SELECT employee_id, employee_code FROM employees');
+  const periodRows = await db.all<LookupRow[]>('SELECT period_id, name FROM performance_periods WHERE status = "Active" OR status = "Completed"');
 
   // 7. Insert some sample assessments
   const sampleAssessments = [
@@ -130,14 +136,16 @@ async function seedDatabase() {
   ];
 
   for (const assessment of sampleAssessments) {
-    const emp = employeeRows.find(e => e.employee_code === assessment.employee_code);
-    const cycle = periodRows.find(c => c.name === assessment.cycle_name);
-    if (emp && cycle) {
+    const emp = employeeRows.find((e) => String(e.employee_code ?? '') === assessment.employee_code);
+    const cycle = periodRows.find((c) => String(c.name ?? '') === assessment.cycle_name);
+    const employeeId = String(emp?.employee_id ?? '');
+    const periodId = String(cycle?.period_id ?? '');
+    if (employeeId && periodId) {
       const id = randomUUID();
       await db.run(`
         INSERT INTO assessments (assessment_id, employee_id, period_id, reviewer, overall_score, comments, created_at)
         VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-      `, id, emp.employee_id, cycle.period_id, assessment.reviewer, assessment.overall_score, assessment.comments);
+      `, id, employeeId, periodId, assessment.reviewer, assessment.overall_score, assessment.comments);
     }
   }
   results.assessments = 'ok';
