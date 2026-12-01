@@ -156,12 +156,16 @@ export async function getDb(): Promise<DbAdapter> {
       // Auto-migrate schema (CREATE TABLE IF NOT EXISTS)
       await autoMigrateSchema(db);
 
-      // Seed/reconcile all canonical accounts (admin, HR, employee).
-      await ensureSeededAccounts(db);
-
-      // Ensure initial demo records exist if the database is newly initialized.
-      await ensureSampleData(db);
-      await ensureAttendanceSampleData(db);
+      // Seed/reconcile demo data. This is a convenience, never a hard
+      // dependency: a seeding problem must not take the whole workspace down
+      // (for example when a Turso cold start is slow or the disk is read-only).
+      try {
+        await ensureSeededAccounts(db);
+        await ensureSampleData(db);
+        await ensureAttendanceSampleData(db);
+      } catch (seedErr) {
+        console.error('[Database] Seeding skipped (continuing with existing data):', seedErr);
+      }
 
       dbInstance = db;
       return db;
@@ -361,7 +365,25 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
     'CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_expires_at ON password_reset_tokens(expires_at)'
   );
 
-  // 7. Attendance: one verified check-in per user per working day.
+  // 7 & 8. Attendance + leave requests. Kept in a dedicated helper so the
+  // attendance API can repair the schema on demand if a deployment starts
+  // against a partially migrated database.
+  try {
+    await ensureAttendanceTables(db);
+  } catch (attendanceMigErr) {
+    console.error('[Database] Attendance schema migration failed:', attendanceMigErr);
+  }
+}
+
+/**
+ * Create (or repair) the tables the attendance module depends on.
+ *
+ * Safe to call repeatedly: every statement is `IF NOT EXISTS`, and missing
+ * columns are added with `ALTER TABLE`. The attendance read paths call this
+ * once per server process so a fresh deployment or a partially migrated Turso
+ * database never turns into a 500 for the tracker.
+ */
+export async function ensureAttendanceTables(db: Database): Promise<void> {
   await db.run(`
     CREATE TABLE IF NOT EXISTS attendance (
       attendance_id TEXT PRIMARY KEY,
@@ -381,11 +403,6 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
       UNIQUE (user_id, work_date)
     )
   `);
-  await db.run('CREATE INDEX IF NOT EXISTS idx_attendance_work_date ON attendance(work_date)');
-  await db.run('CREATE INDEX IF NOT EXISTS idx_attendance_employee_id ON attendance(employee_id)');
-  await db.run('CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance(user_id, work_date)');
-
-  // 8. Leave requests: employee/HR applications reviewed by an administrator.
   await db.run(`
     CREATE TABLE IF NOT EXISTS leave_requests (
       leave_id TEXT PRIMARY KEY,
@@ -408,11 +425,79 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
   `);
-  await db.run('CREATE INDEX IF NOT EXISTS idx_leave_requests_status ON leave_requests(status)');
-  await db.run('CREATE INDEX IF NOT EXISTS idx_leave_requests_user_id ON leave_requests(user_id)');
-  await db.run(
-    'CREATE INDEX IF NOT EXISTS idx_leave_requests_dates ON leave_requests(start_date, end_date)'
-  );
+
+  // Repair column drift from earlier experiments or partial migrations.
+  await ensureColumns(db, 'attendance', {
+    user_id: 'TEXT',
+    employee_id: 'TEXT',
+    employee_code: 'TEXT',
+    employee_name: 'TEXT',
+    department: 'TEXT',
+    work_date: 'TEXT',
+    check_in_at: 'TEXT',
+    check_in_time: 'TEXT',
+    status: "TEXT DEFAULT 'Present'",
+    verification_method: "TEXT DEFAULT 'face-cam'",
+    face_confidence: 'REAL',
+    notes: 'TEXT',
+    created_at: 'TEXT',
+  });
+  await ensureColumns(db, 'leave_requests', {
+    user_id: 'TEXT',
+    employee_id: 'TEXT',
+    employee_code: 'TEXT',
+    employee_name: 'TEXT',
+    department: 'TEXT',
+    leave_type: 'TEXT',
+    start_date: 'TEXT',
+    end_date: 'TEXT',
+    days: 'INTEGER DEFAULT 1',
+    reason: 'TEXT',
+    status: "TEXT DEFAULT 'Pending'",
+    reviewed_by: 'TEXT',
+    reviewed_by_name: 'TEXT',
+    reviewer_note: 'TEXT',
+    reviewed_at: 'TEXT',
+    created_at: 'TEXT',
+    updated_at: 'TEXT',
+  });
+
+  const indexStatements = [
+    'CREATE INDEX IF NOT EXISTS idx_attendance_work_date ON attendance(work_date)',
+    'CREATE INDEX IF NOT EXISTS idx_attendance_employee_id ON attendance(employee_id)',
+    'CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance(user_id, work_date)',
+    'CREATE INDEX IF NOT EXISTS idx_leave_requests_status ON leave_requests(status)',
+    'CREATE INDEX IF NOT EXISTS idx_leave_requests_user_id ON leave_requests(user_id)',
+    'CREATE INDEX IF NOT EXISTS idx_leave_requests_dates ON leave_requests(start_date, end_date)',
+  ];
+  for (const statement of indexStatements) {
+    try {
+      await db.run(statement);
+    } catch (indexErr) {
+      // A pre-existing table with slightly different columns may reject an
+      // index. The tables themselves are still usable, so keep going.
+      console.error('[Database] Attendance index notice:', indexErr);
+    }
+  }
+}
+
+async function ensureColumns(
+  db: Database,
+  table: 'attendance' | 'leave_requests',
+  columns: Record<string, string>
+): Promise<void> {
+  try {
+    const info = await db.all<{ name: string }[]>(`PRAGMA table_info(${table})`);
+    const existing = new Set(info.map((column) => column.name));
+    for (const [name, definition] of Object.entries(columns)) {
+      if (!existing.has(name)) {
+        await db.run(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+        console.log(`[Database] Added missing ${table}.${name} column`);
+      }
+    }
+  } catch (columnErr) {
+    console.error(`[Database] Could not verify ${table} columns:`, columnErr);
+  }
 }
 
 export interface NewEmployeeInput {
@@ -788,6 +873,10 @@ export async function ensureAttendanceSampleData(db: Database): Promise<void> {
     }
     days.reverse();
 
+    // Build history in memory, then write it in batches. On Turso every
+    // `db.run` is a network round trip, so row-by-row seeding could exceed a
+    // serverless function timeout.
+    const historyRows: SqlParam[][] = [];
     for (let dayIndex = 0; dayIndex < days.length; dayIndex += 1) {
       const workDate = days[dayIndex];
 
@@ -802,11 +891,7 @@ export async function ensureAttendanceSampleData(db: Database): Promise<void> {
           : 40 + ((dayIndex * 2 + personIndex) % 19);
         const checkInTime = `${late ? '09' : '08'}:${String(minutes).padStart(2, '0')}`;
 
-        await db.run(
-          `INSERT OR IGNORE INTO attendance
-             (attendance_id, user_id, employee_id, employee_code, employee_name, department,
-              work_date, check_in_at, check_in_time, status, verification_method, face_confidence)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'face-cam', ?)`,
+        historyRows.push([
           randomUUID(),
           userIdFor(person),
           normalizeId(person.employee_id),
@@ -817,8 +902,8 @@ export async function ensureAttendanceSampleData(db: Database): Promise<void> {
           `${workDate}T${checkInTime}:00`,
           checkInTime,
           late ? 'Late' : 'Present',
-          0.92
-        );
+          0.92,
+        ]);
       }
 
       // HR partners may not have an employee record; seed their personal view
@@ -826,21 +911,34 @@ export async function ensureAttendanceSampleData(db: Database): Promise<void> {
       if (hrUser?.id) {
         const late = dayIndex % 6 === 0;
         const checkInTime = late ? '09:22' : '08:52';
-        await db.run(
-          `INSERT OR IGNORE INTO attendance
-             (attendance_id, user_id, employee_id, employee_code, employee_name, department,
-              work_date, check_in_at, check_in_time, status, verification_method, face_confidence)
-           VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 'face-cam', 0.93)`,
+        historyRows.push([
           randomUUID(),
           hrUser.id,
+          null,
+          null,
           SEEDED_ACCOUNTS.hr.fullName,
           'People & Culture',
           workDate,
           `${workDate}T${checkInTime}:00`,
           checkInTime,
-          late ? 'Late' : 'Present'
-        );
+          late ? 'Late' : 'Present',
+          0.93,
+        ]);
       }
+    }
+
+    for (let index = 0; index < historyRows.length; index += 50) {
+      const chunk = historyRows.slice(index, index + 50);
+      const placeholders = chunk
+        .map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'face-cam', ?)")
+        .join(', ');
+      await db.run(
+        `INSERT OR IGNORE INTO attendance
+           (attendance_id, user_id, employee_id, employee_code, employee_name, department,
+            work_date, check_in_at, check_in_time, status, verification_method, face_confidence)
+         VALUES ${placeholders}`,
+        ...chunk.flat()
+      );
     }
 
     // Today's organization snapshot. A handful of demo absences keeps the

@@ -1,6 +1,6 @@
 import 'server-only';
 import { randomUUID } from 'crypto';
-import { getDb } from '@/lib/db/client';
+import { ensureAttendanceTables, getDb, type DbAdapter } from '@/lib/db/client';
 import type { VerifiedSession } from '@/lib/auth/dal';
 import {
   LEAVE_ALLOWANCES,
@@ -28,6 +28,48 @@ export const ATTENDANCE_TIMEZONE =
 export const LATE_AFTER = process.env.ATTENDANCE_LATE_AFTER?.trim() || '09:15';
 
 const MAX_LEAVE_DAYS = 45;
+
+/**
+ * Attendance reads must never take the page down. A fresh deployment can point
+ * at a database that predates the attendance migration, and a transient
+ * connection failure is equally possible. Table creation is idempotent and runs
+ * once per server process; every read below degrades to empty data instead of a
+ * 500 so the UI can show a zero state.
+ */
+let attendanceSchemaPromise: Promise<void> | null = null;
+
+async function attendanceDb(): Promise<DbAdapter> {
+  const db = await getDb();
+  if (!attendanceSchemaPromise) {
+    attendanceSchemaPromise = ensureAttendanceTables(db).catch((error) => {
+      console.error('[Attendance] Could not prepare schema:', error);
+      attendanceSchemaPromise = null;
+    });
+  }
+  await attendanceSchemaPromise;
+  return db;
+}
+
+async function safeAll<T>(label: string, run: () => Promise<T[]>): Promise<T[]> {
+  try {
+    return await run();
+  } catch (error) {
+    console.error(`[Attendance] ${label} query failed; returning empty data:`, error);
+    return [];
+  }
+}
+
+async function safeGet<T>(
+  label: string,
+  run: () => Promise<T | undefined>
+): Promise<T | undefined> {
+  try {
+    return await run();
+  } catch (error) {
+    console.error(`[Attendance] ${label} query failed; treating as missing:`, error);
+    return undefined;
+  }
+}
 
 export class AttendanceError extends Error {
   readonly status: number;
@@ -127,19 +169,23 @@ type EmployeeLinkRow = {
  * linked employee row, so the session's own identity is the safety net.
  */
 export async function resolveIdentity(session: VerifiedSession): Promise<AttendanceIdentity> {
-  const db = await getDb();
+  const db = await attendanceDb();
   let employee: EmployeeLinkRow | undefined;
 
   if (session.employeeCode) {
-    employee = await db.get<EmployeeLinkRow>(
-      'SELECT employee_id, employee_code, employee_name, department FROM employees WHERE employee_code = ?',
-      session.employeeCode
+    employee = await safeGet('employee link by code', () =>
+      db.get<EmployeeLinkRow>(
+        'SELECT employee_id, employee_code, employee_name, department FROM employees WHERE employee_code = ?',
+        session.employeeCode
+      )
     );
   }
   if (!employee) {
-    employee = await db.get<EmployeeLinkRow>(
-      'SELECT employee_id, employee_code, employee_name, department FROM employees WHERE LOWER(email) = LOWER(?)',
-      session.email
+    employee = await safeGet('employee link by email', () =>
+      db.get<EmployeeLinkRow>(
+        'SELECT employee_id, employee_code, employee_name, department FROM employees WHERE LOWER(email) = LOWER(?)',
+        session.email
+      )
     );
   }
 
@@ -279,7 +325,7 @@ export async function checkIn(
     );
   }
 
-  const db = await getDb();
+  const db = await attendanceDb();
   const identity = await resolveIdentity(session);
   const now = officeNow();
 
@@ -411,31 +457,37 @@ export async function getMyAttendance(
   session: VerifiedSession,
   requestedMonth?: string | null
 ): Promise<MyAttendancePayload> {
-  const db = await getDb();
+  const db = await attendanceDb();
   const now = officeNow();
   const month = /^\d{4}-\d{2}$/.test(requestedMonth ?? '') ? requestedMonth! : now.date.slice(0, 7);
   const { start, end } = monthBounds(month);
   const identity = await resolveIdentity(session);
 
   const [records, leaveRows, todayRow] = await Promise.all([
-    db.all<AttendanceRow[]>(
-      `SELECT * FROM attendance
-        WHERE user_id = ? AND work_date >= ? AND work_date <= ?
-        ORDER BY work_date ASC`,
-      identity.userId,
-      start,
-      end
+    safeAll('my attendance month', () =>
+      db.all<AttendanceRow[]>(
+        `SELECT * FROM attendance
+          WHERE user_id = ? AND work_date >= ? AND work_date <= ?
+          ORDER BY work_date ASC`,
+        identity.userId,
+        start,
+        end
+      )
     ),
-    db.all<LeaveRow[]>(
-      `SELECT * FROM leave_requests
-        WHERE user_id = ? AND status != 'Cancelled'
-        ORDER BY start_date DESC`,
-      identity.userId
+    safeAll('my leave requests', () =>
+      db.all<LeaveRow[]>(
+        `SELECT * FROM leave_requests
+          WHERE user_id = ? AND status != 'Cancelled'
+          ORDER BY start_date DESC`,
+        identity.userId
+      )
     ),
-    db.get<AttendanceRow>(
-      'SELECT * FROM attendance WHERE user_id = ? AND work_date = ?',
-      identity.userId,
-      now.date
+    safeGet('my attendance today', () =>
+      db.get<AttendanceRow>(
+        'SELECT * FROM attendance WHERE user_id = ? AND work_date = ?',
+        identity.userId,
+        now.date
+      )
     ),
   ]);
 
@@ -518,7 +570,7 @@ export async function applyLeave(
     throw new AttendanceError('Keep the reason under 500 characters.', 400, 'REASON_TOO_LONG');
   }
 
-  const db = await getDb();
+  const db = await attendanceDb();
   const identity = await resolveIdentity(session);
   const days = workingDates.length;
 
@@ -596,39 +648,41 @@ export async function listLeaves(
   session: VerifiedSession,
   filters: { status?: string | null } = {}
 ): Promise<{ leaves: LeaveRequestRecord[]; balances: LeaveBalance[] }> {
-  const db = await getDb();
+  const db = await attendanceDb();
   const now = officeNow();
   const status = filters.status && /^(Pending|Approved|Rejected|Cancelled)$/.test(filters.status)
     ? filters.status
     : null;
 
-  const rows =
+  const rows = await safeAll('leave listing', () =>
     session.role === 'admin'
-      ? await db.all<LeaveRow[]>(
+      ? db.all<LeaveRow[]>(
           `SELECT * FROM leave_requests
             ${status ? 'WHERE status = ?' : ''}
             ORDER BY CASE status WHEN 'Pending' THEN 0 ELSE 1 END, created_at DESC
             LIMIT 200`,
           ...(status ? [status] : [])
         )
-      : await db.all<LeaveRow[]>(
+      : db.all<LeaveRow[]>(
           `SELECT * FROM leave_requests
             WHERE user_id = ? ${status ? 'AND status = ?' : ''}
             ORDER BY start_date DESC`,
           ...(status ? [session.userId, status] : [session.userId])
-        );
+        )
+  );
 
   const leaves = rows.map(mapLeave);
-  const yearRows =
+  const yearRows = await safeAll('leave balances', () =>
     session.role === 'admin'
-      ? await db.all<LeaveRow[]>(
+      ? db.all<LeaveRow[]>(
           "SELECT * FROM leave_requests WHERE start_date >= ? AND status != 'Cancelled'",
           `${now.date.slice(0, 4)}-01-01`
         )
-      : await db.all<LeaveRow[]>(
+      : db.all<LeaveRow[]>(
           "SELECT * FROM leave_requests WHERE user_id = ? AND status != 'Cancelled'",
           session.userId
-        );
+        )
+  );
 
   return { leaves, balances: computeBalances(yearRows.map(mapLeave), now.date.slice(0, 4)) };
 }
@@ -660,7 +714,7 @@ export async function reviewLeave(
     );
   }
 
-  const db = await getDb();
+  const db = await attendanceDb();
   const existing = await db.get<LeaveRow>(
     'SELECT * FROM leave_requests WHERE leave_id = ?',
     leaveId
@@ -710,25 +764,26 @@ type RosterRow = {
 export async function getAdminAttendance(
   filters: { date?: string | null; department?: string | null; status?: string | null }
 ): Promise<AdminAttendancePayload> {
-  const db = await getDb();
+  const db = await attendanceDb();
   const now = officeNow();
   const date = asDateKey(filters.date) ?? now.date;
   const department = asText(filters.department);
   const statusFilter = asText(filters.status);
 
-  const rosterRows = await db.all<RosterRow[]>(
-    `SELECT employee_id, employee_code, employee_name, department
-       FROM employees
-      WHERE LOWER(COALESCE(status, 'active')) NOT IN ('inactive', 'terminated')
-      ORDER BY employee_name`
+  const rosterRows = await safeAll('admin roster', () =>
+    db.all<RosterRow[]>(
+      `SELECT employee_id, employee_code, employee_name, department
+         FROM employees
+        WHERE LOWER(COALESCE(status, 'active')) NOT IN ('inactive', 'terminated')
+        ORDER BY employee_name`
+    )
   );
 
-  const attendanceRows = await db.all<AttendanceRow[]>(
-    'SELECT * FROM attendance WHERE work_date = ?',
-    date
+  const attendanceRows = await safeAll('admin attendance', () =>
+    db.all<AttendanceRow[]>('SELECT * FROM attendance WHERE work_date = ?', date)
   );
-  const leaveRows = await db.all<LeaveRow[]>(
-    'SELECT * FROM leave_requests ORDER BY created_at DESC LIMIT 200'
+  const leaveRows = await safeAll('admin leave queue', () =>
+    db.all<LeaveRow[]>('SELECT * FROM leave_requests ORDER BY created_at DESC LIMIT 200')
   );
 
   const leaves = leaveRows.map(mapLeave);

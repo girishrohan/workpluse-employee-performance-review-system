@@ -109,6 +109,15 @@ export function AdminAttendanceTracker() {
   const firstRow = rosterRows.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1;
   const lastRow = Math.min(currentPage * PAGE_SIZE, rosterRows.length);
 
+  // A freshly migrated or empty database is not an error: show a calm zero
+  // state instead of the critical error banner.
+  const hasNoRecords = Boolean(data) && (counts?.total ?? 0) === 0;
+  const hasNoCheckIns =
+    Boolean(data) && (counts?.total ?? 0) > 0 && (counts?.present ?? 0) === 0 && (counts?.late ?? 0) === 0;
+  const zeroStateTitle = date
+    ? "No attendance records recorded for this date yet"
+    : "No attendance records recorded for today yet";
+
   async function decide(leave: LeaveRequestRecord, decision: "Approved" | "Rejected", note = "") {
     setReviewBusy(true);
     setActionId(leave.id);
@@ -295,6 +304,14 @@ export function AdminAttendanceTracker() {
             </article>
           </div>
 
+          {hasNoCheckIns && (
+            <div className="panel empty-state" role="status">
+              <span className="empty-state-icon"><CalendarX2 size={19} /></span>
+              <h3>{zeroStateTitle}</h3>
+              <p>Check-ins will appear here as employees verify with the face camera. You can also pick another date to review history.</p>
+            </div>
+          )}
+
           <section className="panel tracker-roster" aria-labelledby="roster-title">
             <div className="panel-toolbar tracker-roster-head">
               <div>
@@ -321,8 +338,12 @@ export function AdminAttendanceTracker() {
             {rosterRows.length === 0 ? (
               <div className="empty-state">
                 <span className="empty-state-icon"><CalendarX2 size={19} /></span>
-                <h3>No one matches these filters</h3>
-                <p>Try another date, department, status, name or employee ID.</p>
+                <h3>{hasNoRecords ? zeroStateTitle : "No one matches these filters"}</h3>
+                <p>
+                  {hasNoRecords
+                    ? "Check-ins will appear here as employees verify with the face camera. You can also pick another date to review history."
+                    : "Try another date, department, status, name or employee ID."}
+                </p>
               </div>
             ) : (
               <>
