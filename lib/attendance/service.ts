@@ -16,15 +16,26 @@ import {
   type LeaveType,
   type MyAttendancePayload,
 } from './types';
-import { isWeekend, parseDateOnly, toDateKey } from './time';
+import { FALLBACK_TIMEZONE, isWeekend, normalizeTimeZone, parseDateOnly, toDateKey } from './time';
 
 /**
  * Office wall-clock configuration. Attendance is a wall-clock concept, so the
  * server — not the browser — decides which calendar day and whether a check-in
  * is late. Override with WORKSPACE_TIMEZONE / ATTENDANCE_LATE_AFTER on Vercel.
+ *
+ * The value is sanitized (whitespace/leading colons stripped, validated via
+ * Intl) and falls back safely so a bad value can never crash the attendance
+ * endpoints with a `RangeError: Invalid time zone`.
  */
-export const ATTENDANCE_TIMEZONE =
-  process.env.WORKSPACE_TIMEZONE?.trim() || process.env.TZ?.trim() || 'Asia/Kolkata';
+function resolveAttendanceTimeZone(): string {
+  const workspaceZone = normalizeTimeZone(process.env.WORKSPACE_TIMEZONE ?? '', '');
+  if (workspaceZone) return workspaceZone;
+  const configuredZone = normalizeTimeZone(process.env.TZ ?? '', '');
+  if (configuredZone) return configuredZone;
+  return FALLBACK_TIMEZONE;
+}
+
+export const ATTENDANCE_TIMEZONE = resolveAttendanceTimeZone();
 export const LATE_AFTER = process.env.ATTENDANCE_LATE_AFTER?.trim() || '09:15';
 
 const MAX_LEAVE_DAYS = 45;
@@ -97,7 +108,7 @@ function pad(value: number): string {
 
 export function officeNow(at: Date = new Date()): OfficeNow {
   const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: ATTENDANCE_TIMEZONE,
+    timeZone: normalizeTimeZone(ATTENDANCE_TIMEZONE, FALLBACK_TIMEZONE),
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',

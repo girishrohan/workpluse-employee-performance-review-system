@@ -21,6 +21,34 @@ const MONTHS = [
 
 const SHORT_MONTHS = MONTHS.map((month) => month.slice(0, 3));
 
+/**
+ * Safe fallback time zone. Used whenever a configured value is missing, empty,
+ * malformed, or unknown so `Intl.DateTimeFormat` never throws a `RangeError`.
+ */
+export const FALLBACK_TIMEZONE = 'UTC';
+
+/**
+ * Normalize a time zone string before handing it to `Intl.DateTimeFormat`.
+ *
+ * Strips surrounding whitespace and any leading colon (some environments store
+ * values such as `":UTC"`), then validates the result. Returns the fallback for
+ * missing/malformed values so the office clock degrades safely instead of
+ * crashing the attendance API with a 500 `RangeError: Invalid time zone`.
+ */
+export function normalizeTimeZone(
+  value: string | null | undefined,
+  fallback: string = FALLBACK_TIMEZONE
+): string {
+  const candidate = typeof value === 'string' ? value.trim().replace(/^:+/, '').trim() : '';
+  if (!candidate) return fallback;
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone: candidate });
+  } catch {
+    return fallback;
+  }
+  return candidate;
+}
+
 export const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
 
 export function currentMonthKey(): string {
