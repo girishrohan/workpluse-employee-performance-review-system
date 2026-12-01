@@ -93,6 +93,13 @@ WorkPulse departs from typical generic dashboard templates through an art-direct
 * **1-Click "Seed Demo Review Cycle":** Populates realistic demonstration review cycles and 35+ assessments across departments so evaluators can inspect a fully populated analytics suite immediately.
 * **Reset Feature:** Cleans demonstration assessments to return to a clean baseline.
 
+### K. Attendance, Leave & Face Verification
+* **Face-cam check-in:** Circular camera frame with local MediaPipe face detection, an animated green progress ring, and a verified tick before a check-in is saved.
+* **Personal calendar:** Present, Late, Absent and On Leave badges with month navigation and yearly leave-balance counters for employees and HR partners.
+* **Leave applications:** Working-day validation, overlap and balance checks, and a review status timeline.
+* **Admin tracker:** Organization-wide present/late/absent/on-leave counts, department/date/status filters, and approve/reject actions for pending leave.
+* **Strict RBAC:** Admin reviews only; Employees and HR check in and apply only for themselves. See [`docs/ATTENDANCE_MODULE.md`](docs/ATTENDANCE_MODULE.md) for the full guide.
+
 ---
 
 ## 3. Technology Stack
@@ -199,6 +206,18 @@ OK
 [PASS] TC-08: CSV export generated successfully.
 [PASS] TC-09: Explainability and What-If simulation executed successfully.
 ```
+
+### Next.js RBAC + attendance smoke test
+
+Start the web app (`npm run dev`) and run the 50-check authorization suite:
+
+```powershell
+$env:BASE_URL="http://localhost:3000"; npm run test:rbac
+```
+
+It verifies sign-in, role redirects, API authorization, employee data scoping,
+and the attendance/leave endpoints (`401` anonymous, `403` for the wrong role,
+`400 FACE_NOT_VERIFIED` without a face gesture, `200` for the correct role).
 
 ---
 

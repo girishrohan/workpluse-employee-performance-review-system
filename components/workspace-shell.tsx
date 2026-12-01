@@ -9,6 +9,7 @@ import {
   CalendarDays,
   ChevronDown,
   ClipboardCheck,
+  Clock3,
   Cog,
   LayoutDashboard,
   LogOut,
@@ -37,6 +38,7 @@ const navigation: NavItem[] = [
   { href: "/employees", label: "Employees", icon: Users, roles: PEOPLE_ROLES },
   { href: "/cycles", label: "Review cycles", icon: CalendarDays, roles: ALL_ROLES },
   { href: "/assessments", label: "Assessments", icon: ClipboardCheck, roles: ALL_ROLES },
+  { href: "/attendance", label: "Attendance", icon: Clock3, roles: ALL_ROLES },
   { href: "/profile", label: "My profile", icon: UserRound, roles: ALL_ROLES },
   { href: "/settings", label: "Settings", icon: Cog, roles: ALL_ROLES },
 ];

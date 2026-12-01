@@ -43,6 +43,29 @@ export function canSeedWorkspace(role: UserRole): boolean {
 }
 
 /**
+ * Attendance is self-service for employees and HR partners. Administrators
+ * review organization-wide attendance instead of checking themselves in.
+ */
+export function canMarkAttendance(role: UserRole): boolean {
+  return role === 'employee' || role === 'hr';
+}
+
+/** Leave applications are submitted by employees and HR partners. */
+export function canApplyLeave(role: UserRole): boolean {
+  return role === 'employee' || role === 'hr';
+}
+
+/** Only an administrator reviews and approves leave requests. */
+export function canReviewLeave(role: UserRole): boolean {
+  return role === 'admin';
+}
+
+/** Organization-wide attendance tracker. Admin only. */
+export function canViewOrgAttendance(role: UserRole): boolean {
+  return role === 'admin';
+}
+
+/**
  * Route access used by the optimistic proxy check. The authoritative checks
  * still live in the DAL (pages) and route handlers.
  */
@@ -51,6 +74,7 @@ export const PROTECTED_ROUTES: ReadonlyArray<{ prefix: string; roles: readonly U
   { prefix: '/employees', roles: ['admin', 'hr'] },
   { prefix: '/cycles', roles: ROLES },
   { prefix: '/assessments', roles: ROLES },
+  { prefix: '/attendance', roles: ROLES },
   { prefix: '/settings', roles: ROLES },
   { prefix: '/profile', roles: ROLES },
 ];

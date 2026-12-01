@@ -161,6 +161,7 @@ export async function getDb(): Promise<DbAdapter> {
 
       // Ensure initial demo records exist if the database is newly initialized.
       await ensureSampleData(db);
+      await ensureAttendanceSampleData(db);
 
       dbInstance = db;
       return db;
@@ -358,6 +359,59 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
   );
   await db.run(
     'CREATE INDEX IF NOT EXISTS idx_password_reset_tokens_expires_at ON password_reset_tokens(expires_at)'
+  );
+
+  // 7. Attendance: one verified check-in per user per working day.
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS attendance (
+      attendance_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      employee_id TEXT,
+      employee_code TEXT,
+      employee_name TEXT NOT NULL,
+      department TEXT,
+      work_date TEXT NOT NULL,
+      check_in_at TEXT NOT NULL,
+      check_in_time TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Present' CHECK (status IN ('Present', 'Late', 'Absent', 'On Leave')),
+      verification_method TEXT NOT NULL DEFAULT 'face-cam',
+      face_confidence REAL,
+      notes TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (user_id, work_date)
+    )
+  `);
+  await db.run('CREATE INDEX IF NOT EXISTS idx_attendance_work_date ON attendance(work_date)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_attendance_employee_id ON attendance(employee_id)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance(user_id, work_date)');
+
+  // 8. Leave requests: employee/HR applications reviewed by an administrator.
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS leave_requests (
+      leave_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      employee_id TEXT,
+      employee_code TEXT,
+      employee_name TEXT NOT NULL,
+      department TEXT,
+      leave_type TEXT NOT NULL CHECK (leave_type IN ('Annual', 'Sick', 'Casual', 'Unpaid', 'Parental', 'Bereavement')),
+      start_date TEXT NOT NULL,
+      end_date TEXT NOT NULL,
+      days INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'Pending' CHECK (status IN ('Pending', 'Approved', 'Rejected', 'Cancelled')),
+      reviewed_by TEXT,
+      reviewed_by_name TEXT,
+      reviewer_note TEXT,
+      reviewed_at TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  await db.run('CREATE INDEX IF NOT EXISTS idx_leave_requests_status ON leave_requests(status)');
+  await db.run('CREATE INDEX IF NOT EXISTS idx_leave_requests_user_id ON leave_requests(user_id)');
+  await db.run(
+    'CREATE INDEX IF NOT EXISTS idx_leave_requests_dates ON leave_requests(start_date, end_date)'
   );
 }
 
@@ -676,6 +730,257 @@ export async function ensureSampleData(db: Database): Promise<void> {
     }
   } catch (sampleErr) {
     console.error('[Database] Notice initializing sample data:', sampleErr);
+  }
+}
+
+/**
+ * Seed a realistic attendance + leave history the first time the workspace is
+ * opened. The canonical employee account is linked by its real `user_id` so the
+ * personal calendar is populated; other demo staff use `employee:<id>` scope
+ * keys so the admin tracker has a roster to report on.
+ */
+export async function ensureAttendanceSampleData(db: Database): Promise<void> {
+  try {
+    const attendanceCount = await db.get<{ count: number }>('SELECT count(*) AS count FROM attendance');
+    if (Number(attendanceCount?.count ?? 0) > 0) return;
+
+    type SeedEmployee = {
+      employee_id: string | number;
+      employee_code: string;
+      employee_name: string;
+      department: string;
+    };
+
+    // Spotlight roster for history. The canonical demo employee is pinned first
+    // so their personal calendar always contains a full month of data.
+    const roster = await db.all<SeedEmployee[]>(
+      `SELECT employee_id, employee_code, employee_name, department
+         FROM employees
+        WHERE LOWER(COALESCE(status, 'active')) NOT IN ('inactive', 'terminated')
+        ORDER BY CASE WHEN employee_code = 'WP-DEMO-001' THEN 0 ELSE 1 END, employee_code
+        LIMIT 8`
+    );
+    if (roster.length === 0) return;
+
+    const demoUser = await db.get<{ id: string }>(
+      "SELECT id FROM users WHERE LOWER(email) = 'employee@workpulse.local'"
+    );
+    const hrUser = await db.get<{ id: string }>(
+      "SELECT id FROM users WHERE LOWER(email) = 'hr@workpulse.local'"
+    );
+
+    // Legacy imports stored some employee ids as REAL values ("602.0").
+    const normalizeId = (value: unknown): string => {
+      const text = String(value ?? '');
+      return /^\d+\.0+$/.test(text) ? text.replace(/\.0+$/, '') : text;
+    };
+    const userIdFor = (person: SeedEmployee): string =>
+      person.employee_code === 'WP-DEMO-001' && demoUser?.id
+        ? demoUser.id
+        : `employee:${normalizeId(person.employee_id)}`;
+
+    const days: string[] = [];
+    const cursor = new Date();
+    while (days.length < 14) {
+      const weekday = cursor.getUTCDay();
+      if (weekday !== 0 && weekday !== 6) days.push(cursor.toISOString().slice(0, 10));
+      cursor.setUTCDate(cursor.getUTCDate() - 1);
+    }
+    days.reverse();
+
+    for (let dayIndex = 0; dayIndex < days.length; dayIndex += 1) {
+      const workDate = days[dayIndex];
+
+      for (let personIndex = 0; personIndex < roster.length; personIndex += 1) {
+        // Deterministic gaps so the calendar shows realistic absences.
+        if ((dayIndex * 7 + personIndex * 13) % 9 === 0) continue;
+
+        const person = roster[personIndex];
+        const late = (dayIndex * 3 + personIndex * 5) % 10 === 0;
+        const minutes = late
+          ? 20 + ((dayIndex + personIndex) % 25)
+          : 40 + ((dayIndex * 2 + personIndex) % 19);
+        const checkInTime = `${late ? '09' : '08'}:${String(minutes).padStart(2, '0')}`;
+
+        await db.run(
+          `INSERT OR IGNORE INTO attendance
+             (attendance_id, user_id, employee_id, employee_code, employee_name, department,
+              work_date, check_in_at, check_in_time, status, verification_method, face_confidence)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'face-cam', ?)`,
+          randomUUID(),
+          userIdFor(person),
+          normalizeId(person.employee_id),
+          person.employee_code,
+          person.employee_name,
+          person.department,
+          workDate,
+          `${workDate}T${checkInTime}:00`,
+          checkInTime,
+          late ? 'Late' : 'Present',
+          0.92
+        );
+      }
+
+      // HR partners may not have an employee record; seed their personal view
+      // directly against the user account.
+      if (hrUser?.id) {
+        const late = dayIndex % 6 === 0;
+        const checkInTime = late ? '09:22' : '08:52';
+        await db.run(
+          `INSERT OR IGNORE INTO attendance
+             (attendance_id, user_id, employee_id, employee_code, employee_name, department,
+              work_date, check_in_at, check_in_time, status, verification_method, face_confidence)
+           VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, 'face-cam', 0.93)`,
+          randomUUID(),
+          hrUser.id,
+          SEEDED_ACCOUNTS.hr.fullName,
+          'People & Culture',
+          workDate,
+          `${workDate}T${checkInTime}:00`,
+          checkInTime,
+          late ? 'Late' : 'Present'
+        );
+      }
+    }
+
+    // Today's organization snapshot. A handful of demo absences keeps the
+    // admin tracker realistic without writing a full year of history.
+    const today = new Date();
+    const todayKey = today.toISOString().slice(0, 10);
+    const onLeaveTodayCode = roster[2]?.employee_code ?? '';
+    const allActive = await db.all<SeedEmployee[]>(
+      `SELECT employee_id, employee_code, employee_name, department
+         FROM employees
+        WHERE LOWER(COALESCE(status, 'active')) NOT IN ('inactive', 'terminated')
+        ORDER BY employee_id
+        LIMIT 1500`
+    );
+
+    const todayRows: SqlParam[][] = [];
+    allActive.forEach((person, index) => {
+      if (person.employee_code === onLeaveTodayCode) return;
+      if (index % 17 === 0) return;
+
+      const late = index % 11 === 0;
+      const minutes = late ? 18 + (index % 32) : 32 + (index % 27);
+      const checkInTime = `${late ? '09' : '08'}:${String(minutes).padStart(2, '0')}`;
+      todayRows.push([
+        randomUUID(),
+        userIdFor(person),
+        normalizeId(person.employee_id),
+        person.employee_code,
+        person.employee_name,
+        person.department,
+        todayKey,
+        `${todayKey}T${checkInTime}:00`,
+        checkInTime,
+        late ? 'Late' : 'Present',
+        0.93,
+      ]);
+    });
+
+    if (hrUser?.id) {
+      todayRows.push([
+        randomUUID(),
+        hrUser.id,
+        null,
+        null,
+        SEEDED_ACCOUNTS.hr.fullName,
+        'People & Culture',
+        todayKey,
+        `${todayKey}T08:49:00`,
+        '08:49',
+        'Present',
+        0.94,
+      ]);
+    }
+
+    for (let index = 0; index < todayRows.length; index += 50) {
+      const chunk = todayRows.slice(index, index + 50);
+      const placeholders = chunk
+        .map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'face-cam', ?)")
+        .join(', ');
+      await db.run(
+        `INSERT OR IGNORE INTO attendance
+           (attendance_id, user_id, employee_id, employee_code, employee_name, department,
+            work_date, check_in_at, check_in_time, status, verification_method, face_confidence)
+         VALUES ${placeholders}`,
+        ...chunk.flat()
+      );
+    }
+
+    const leaveCount = await db.get<{ count: number }>(
+      'SELECT count(*) AS count FROM leave_requests'
+    );
+    if (Number(leaveCount?.count ?? 0) === 0) {
+      const plus = (offset: number) => {
+        const date = new Date();
+        date.setUTCDate(date.getUTCDate() + offset);
+        return date.toISOString().slice(0, 10);
+      };
+
+      const demo = roster[0];
+      const colleague = roster[1] ?? roster[0];
+      const teammate = roster[2] ?? roster[0];
+
+      const samples = [
+        {
+          person: demo,
+          userId: userIdFor(demo),
+          type: 'Annual',
+          start: plus(14),
+          end: plus(15),
+          days: 2,
+          reason: 'Family celebration out of town.',
+          status: 'Pending',
+        },
+        {
+          person: colleague,
+          userId: userIdFor(colleague),
+          type: 'Sick',
+          start: plus(3),
+          end: plus(4),
+          days: 2,
+          reason: 'Recovering from a fever, doctor advised rest.',
+          status: 'Pending',
+        },
+        {
+          person: teammate,
+          userId: userIdFor(teammate),
+          type: 'Annual',
+          start: plus(-1),
+          end: plus(1),
+          days: 3,
+          reason: 'Pre-booked annual leave with family.',
+          status: 'Approved',
+        },
+      ];
+
+      for (const sample of samples) {
+        await db.run(
+          `INSERT OR IGNORE INTO leave_requests
+             (leave_id, user_id, employee_id, employee_code, employee_name, department,
+              leave_type, start_date, end_date, days, reason, status, reviewed_by_name, reviewed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          randomUUID(),
+          sample.userId,
+          normalizeId(sample.person.employee_id),
+          sample.person.employee_code,
+          sample.person.employee_name,
+          sample.person.department,
+          sample.type,
+          sample.start,
+          sample.end,
+          sample.days,
+          sample.reason,
+          sample.status,
+          sample.status === 'Pending' ? null : SEEDED_ACCOUNTS.admin.fullName,
+          sample.status === 'Pending' ? null : new Date().toISOString()
+        );
+      }
+    }
+  } catch (seedErr) {
+    console.error('[Database] Notice initializing attendance sample data:', seedErr);
   }
 }
 

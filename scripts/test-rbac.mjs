@@ -148,6 +148,133 @@ async function main() {
   const settingsLocation = employeeSettingsPage.headers.get('location') || '';
   check('employee /settings → 200 account settings', employeeSettingsPage.status === 200 && !settingsLocation, `${employeeSettingsPage.status} ${settingsLocation}`);
 
+  console.log('\nAttendance & leave authorization');
+  const anonAttendance = await request('/api/attendance/my-records');
+  check('anonymous attendance API → 401', anonAttendance.status === 401, `status ${anonAttendance.status}`);
+
+  const adminCheckIn = await request('/api/attendance/check-in', {
+    method: 'POST',
+    cookie: admin.cookie,
+    body: { faceVerified: true, confidence: 0.95 },
+  });
+  check('admin cannot face check-in → 403', adminCheckIn.status === 403, `status ${adminCheckIn.status}`);
+
+  const noFaceCheckIn = await request('/api/attendance/check-in', {
+    method: 'POST',
+    cookie: employee.cookie,
+    body: { faceVerified: false },
+  });
+  const noFaceBody = await noFaceCheckIn.json().catch(() => ({}));
+  check(
+    'check-in without face verification → 400 FACE_NOT_VERIFIED',
+    noFaceCheckIn.status === 400 && noFaceBody.code === 'FACE_NOT_VERIFIED',
+    `${noFaceCheckIn.status} ${JSON.stringify(noFaceBody)}`
+  );
+
+  const employeeCheckIn = await request('/api/attendance/check-in', {
+    method: 'POST',
+    cookie: employee.cookie,
+    body: { faceVerified: true, confidence: 0.94 },
+  });
+  check(
+    'employee face check-in accepted (200) or already marked (200)',
+    employeeCheckIn.status === 200,
+    `status ${employeeCheckIn.status}`
+  );
+
+  const employeeRecords = await request('/api/attendance/my-records', { cookie: employee.cookie });
+  const employeeRecordData = await employeeRecords.json().catch(() => ({}));
+  check('employee personal records → 200', employeeRecords.status === 200, `status ${employeeRecords.status}`);
+  check(
+    'personal records include the calendar payload',
+    Array.isArray(employeeRecordData.records) && Array.isArray(employeeRecordData.balances),
+    JSON.stringify(employeeRecordData).slice(0, 160)
+  );
+
+  const hrRecords = await request('/api/attendance/my-records', { cookie: hr.cookie });
+  check('HR personal records → 200', hrRecords.status === 200, `status ${hrRecords.status}`);
+
+  const employeeTracker = await request('/api/attendance/admin-summary', { cookie: employee.cookie });
+  check('employee cannot read org tracker → 403', employeeTracker.status === 403, `status ${employeeTracker.status}`);
+
+  const hrTracker = await request('/api/attendance/admin-summary', { cookie: hr.cookie });
+  check('HR cannot read org tracker → 403', hrTracker.status === 403, `status ${hrTracker.status}`);
+
+  const adminTracker = await request('/api/attendance/admin-summary', { cookie: admin.cookie });
+  const trackerData = await adminTracker.json().catch(() => ({}));
+  check('admin org tracker → 200', adminTracker.status === 200, `status ${adminTracker.status}`);
+  check(
+    'tracker includes counts and roster',
+    Boolean(trackerData.counts) && Array.isArray(trackerData.roster),
+    JSON.stringify(trackerData).slice(0, 160)
+  );
+
+  const adminApply = await request('/api/leaves/apply', {
+    method: 'POST',
+    cookie: admin.cookie,
+    body: { leaveType: 'Annual', startDate: '2030-01-07', endDate: '2030-01-08', reason: 'Admin should not apply.' },
+  });
+  check('admin cannot apply for leave → 403', adminApply.status === 403, `status ${adminApply.status}`);
+
+  const future = new Date();
+  future.setUTCDate(future.getUTCDate() + 150);
+  while (future.getUTCDay() === 0 || future.getUTCDay() === 6) {
+    future.setUTCDate(future.getUTCDate() + 1);
+  }
+  const futureDate = future.toISOString().slice(0, 10);
+
+  const employeeApply = await request('/api/leaves/apply', {
+    method: 'POST',
+    cookie: employee.cookie,
+    body: {
+      leaveType: 'Casual',
+      startDate: futureDate,
+      endDate: futureDate,
+      reason: 'RBAC smoke test leave request.',
+    },
+  });
+  const employeeApplyData = await employeeApply.json().catch(() => ({}));
+  check(
+    'employee leave application accepted or already overlapping → 201/409',
+    [201, 409].includes(employeeApply.status),
+    `${employeeApply.status} ${JSON.stringify(employeeApplyData)}`
+  );
+  if (employeeApply.status === 201) {
+    check(
+      'new leave request starts as Pending',
+      employeeApplyData.leave?.status === 'Pending',
+      JSON.stringify(employeeApplyData.leave ?? {})
+    );
+  }
+
+  const hrReview = await request('/api/leaves/review', {
+    method: 'PATCH',
+    cookie: hr.cookie,
+    body: { leaveId: 'not-a-real-leave', status: 'Approved' },
+  });
+  check('HR cannot review leave → 403', hrReview.status === 403, `status ${hrReview.status}`);
+
+  const adminReview = await request('/api/leaves/review', {
+    method: 'PATCH',
+    cookie: admin.cookie,
+    body: { leaveId: 'not-a-real-leave', status: 'Approved' },
+  });
+  check('admin review route reachable (404 for unknown id)', adminReview.status === 404, `status ${adminReview.status}`);
+
+  const anonAttendancePage = await request('/attendance', { redirect: 'manual' });
+  const attendanceLocation = anonAttendancePage.headers.get('location') || '';
+  check(
+    'anonymous /attendance → login redirect',
+    [307, 308].includes(anonAttendancePage.status) && attendanceLocation.includes('/auth/login'),
+    `${anonAttendancePage.status} ${attendanceLocation}`
+  );
+
+  const employeeAttendancePage = await request('/attendance', { cookie: employee.cookie, redirect: 'manual' });
+  check('employee /attendance → 200', employeeAttendancePage.status === 200, `status ${employeeAttendancePage.status}`);
+
+  const adminAttendancePage = await request('/attendance', { cookie: admin.cookie, redirect: 'manual' });
+  check('admin /attendance → 200', adminAttendancePage.status === 200, `status ${adminAttendancePage.status}`);
+
   console.log('\nSign-up roles');
   const suffix = Date.now().toString(36);
   const newEmployeeEmail = `rbac-${suffix}@example.com`;
