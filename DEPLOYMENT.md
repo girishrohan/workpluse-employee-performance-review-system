@@ -42,13 +42,19 @@ Accounts auto-seeded on first run:
 | Admin    | `admin@workpulse.local`   | `Admin@WorkPulse2024`  |
 | HR       | `hr@workpulse.local`      | `Hr@WorkPulse2024`     |
 | Employee | `employee@workpulse.local`| `Employee@WorkPulse2024`|
+| Manager  | `manager.engineering@workpulse.local` | `Manager@WorkPulse2024` |
+
+One seeded manager exists per demo department (`manager.engineering@…`,
+`manager.marketing@…`, `manager.sales@…`, `manager.hr@…`, `manager.product@…`,
+`manager.finance@…`, `manager.customer-success@…`, `manager.operations@…`), all
+using the same `Manager@WorkPulse2024` password. Each manager is linked to an
+employee record, and the rest of their department reports to that record.
 
 > Change these passwords before exposing the app publicly. To skip the
-> HR/employee demo accounts entirely, set `SEED_DEMO_ACCOUNTS=false`.
+> HR/employee/manager demo accounts entirely, set `SEED_DEMO_ACCOUNTS=false`.
 
-The login page shows one-click credential buttons for these accounts in
-development. In production they are hidden unless you set
-`NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS=true`.
+The sign-in screen no longer shows quick-fill demo buttons. Use the credentials
+above directly when testing locally.
 
 ---
 

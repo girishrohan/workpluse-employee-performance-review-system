@@ -30,8 +30,8 @@ type NavItem = {
   roles: readonly UserRole[];
 };
 
-const ALL_ROLES: readonly UserRole[] = ["admin", "hr", "employee"];
-const PEOPLE_ROLES: readonly UserRole[] = ["admin", "hr"];
+const ALL_ROLES: readonly UserRole[] = ["admin", "hr", "manager", "employee"];
+const PEOPLE_ROLES: readonly UserRole[] = ["admin", "hr", "manager"];
 
 const navigation: NavItem[] = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard, roles: ALL_ROLES },

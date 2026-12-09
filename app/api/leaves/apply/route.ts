@@ -5,7 +5,7 @@ import { attendanceErrorResponse } from '@/lib/attendance/http';
 
 /** Submit a leave request. Employees and HR partners only. */
 export async function POST(request: NextRequest) {
-  const auth = await requireApiUser(['employee', 'hr']);
+  const auth = await requireApiUser(['employee', 'hr', 'manager']);
   if (auth.response) return auth.response;
 
   try {

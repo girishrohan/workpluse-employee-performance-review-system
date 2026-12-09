@@ -5,6 +5,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import useSWR from "swr";
 import { Activity, AlertCircle, ArrowRight, ArrowUpRight, CalendarDays, Check, CirclePlus, ClipboardCheck, Clock3, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
 import { useWorkspaceRole, useWorkspaceUserId } from "@/components/workspace-user";
+import { ManagerDashboard } from "@/components/manager-dashboard";
 
 type Employee = {
   id: string;
@@ -64,6 +65,13 @@ const employeePageContent: Record<WorkspaceSection, { eyebrow: string; title: st
   employees: { eyebrow: "NOT AVAILABLE", title: "Your profile is private.", description: "Ask an administrator or HR partner if you need to update employee records." },
   cycles: { eyebrow: "REVIEW CADENCE", title: "Your review timeline.", description: "Follow the review windows that include you." },
   assessments: { eyebrow: "YOUR FEEDBACK", title: "Your review history.", description: "Reflect on the feedback and scores shared with you." },
+};
+
+const managerPageContent: Record<WorkspaceSection, { eyebrow: string; title: string; description: string }> = {
+  dashboard: { eyebrow: "DEPARTMENT OVERVIEW", title: "Your team, in focus.", description: "Track headcount, performance, attendance, and review progress for your department." },
+  employees: { eyebrow: "TEAM DIRECTORY", title: "Your department roster.", description: "Review the people in the department you lead." },
+  cycles: { eyebrow: "REVIEW CADENCE", title: "Your review timeline.", description: "Follow the review windows that shape your team's feedback." },
+  assessments: { eyebrow: "TEAM REVIEWS", title: "Your department's feedback.", description: "See the reviews recorded for the people in your department." },
 };
 
 // API fetcher. A 401/403 is a real authorization failure and must surface to
@@ -174,7 +182,11 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
   const [assessmentEditor, setAssessmentEditor] = useState(false);
   const [notice, setNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const content = role === "employee" ? employeePageContent[section] : pageContent[section];
+  const content = role === "employee"
+    ? employeePageContent[section]
+    : role === "manager"
+      ? managerPageContent[section]
+      : pageContent[section];
 
   function requestRemoveEmployee(employee: Employee) {
     setConfirmation({
@@ -358,7 +370,7 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
       {error && <div className="data-error" role="alert"><strong>Your workspace couldn&apos;t load.</strong><span>Check your connection and try again.</span><button className="button button-outline button-sm" type="button" onClick={() => mutate()}>Retry</button></div>}
       {isLoading && !data ? <div className="loading-panel" role="status">Loading your workspace…</div> : (
         <>
-          {section === "dashboard" && <Dashboard canManage={canManageData} employees={employees} cycles={cycles} assessments={assessments} averageScore={averageScore} employeeMap={employeeMap} cycleMap={cycleMap} />}
+          {section === "dashboard" && (role === "manager" ? <ManagerDashboard /> : <Dashboard canManage={canManageData} employees={employees} cycles={cycles} assessments={assessments} averageScore={averageScore} employeeMap={employeeMap} cycleMap={cycleMap} />)}
           {section === "employees" && <>
             {canManageData && employeeEditor !== false && <EmployeeEditor employee={employeeEditor || undefined} onCancel={() => setEmployeeEditor(false)} onSubmit={saveEmployee} />}
             <section className="panel">

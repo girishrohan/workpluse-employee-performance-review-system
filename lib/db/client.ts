@@ -160,8 +160,11 @@ export async function getDb(): Promise<DbAdapter> {
       // dependency: a seeding problem must not take the whole workspace down
       // (for example when a Turso cold start is slow or the disk is read-only).
       try {
-        await ensureSeededAccounts(db);
+      // Seeding order matters: sample employees are inserted before the
+      // canonical accounts so the demo roster is never skipped just because
+      // the seeded manager employee records already exist.
         await ensureSampleData(db);
+        await ensureSeededAccounts(db);
         await ensureAttendanceSampleData(db);
       } catch (seedErr) {
         console.error('[Database] Seeding skipped (continuing with existing data):', seedErr);
@@ -187,7 +190,7 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
       id TEXT PRIMARY KEY,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'employee' CHECK (role IN ('admin', 'hr', 'employee')),
+      role TEXT NOT NULL DEFAULT 'employee' CHECK (role IN ('admin', 'hr', 'manager', 'employee')),
       full_name TEXT NOT NULL,
       employee_code TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
@@ -243,6 +246,60 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
     );
   } catch (migErr) {
     console.error('[Database] Schema column migration notice:', migErr);
+  }
+
+  // 1b. SQLite cannot alter a CHECK constraint. Rebuild the users table when
+  //     an older deployment still only allows admin/hr/employee, so the
+  //     department `manager` role can be inserted and assigned.
+  try {
+    const usersDefinition = await db.get<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'"
+    );
+    const definition = usersDefinition?.sql ?? '';
+    if (definition && !definition.includes("'manager'")) {
+      const info = await db.all<{ name: string }[]>('PRAGMA table_info(users)');
+      const existing = new Set(info.map((column) => column.name));
+      const targetColumns = [
+        'id',
+        'email',
+        'password_hash',
+        'role',
+        'full_name',
+        'employee_code',
+        'is_active',
+        'password_changed_at',
+        'created_at',
+        'updated_at',
+      ];
+      const available = targetColumns.filter((column) => existing.has(column));
+      const columnList = available.map((column) => `"${column}"`).join(', ');
+
+      await db.run('PRAGMA foreign_keys = OFF');
+      await db.run('DROP TABLE IF EXISTS users_manager_migration');
+      await db.run(`
+        CREATE TABLE users_manager_migration (
+          id TEXT PRIMARY KEY,
+          email TEXT NOT NULL UNIQUE,
+          password_hash TEXT NOT NULL,
+          role TEXT NOT NULL DEFAULT 'employee' CHECK (role IN ('admin', 'hr', 'manager', 'employee')),
+          full_name TEXT NOT NULL,
+          employee_code TEXT,
+          is_active INTEGER NOT NULL DEFAULT 1,
+          password_changed_at TEXT,
+          created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+      `);
+      await db.run(
+        `INSERT INTO users_manager_migration (${columnList}) SELECT ${columnList} FROM users`
+      );
+      await db.run('DROP TABLE users');
+      await db.run('ALTER TABLE users_manager_migration RENAME TO users');
+      await db.run('PRAGMA foreign_keys = ON');
+      console.log('[Database] Rebuilt users table to allow the manager role');
+    }
+  } catch (roleMigErr) {
+    console.error('[Database] users role migration notice:', roleMigErr);
   }
 
   // 2. Ensure employees table exists (workspace schema)
@@ -560,7 +617,7 @@ export async function insertEmployee(
 export interface SeededAccount {
   email: string;
   password: string;
-  role: 'admin' | 'hr' | 'employee';
+  role: 'admin' | 'hr' | 'manager' | 'employee';
   fullName: string;
   /** Links the user to an employee record for scoped data access. */
   employeeCode?: string;
@@ -569,8 +626,9 @@ export interface SeededAccount {
 }
 
 /**
- * Canonical demo accounts. These are also documented in DEPLOYMENT.md and
- * surfaced as one-click credentials on /auth/login (outside production).
+ * Canonical demo accounts. These are documented in DEPLOYMENT.md and seeded
+ * automatically so the workspace is usable immediately. The sign-in screen no
+ * longer exposes quick-fill buttons; use the credentials from the docs.
  */
 export const SEEDED_ACCOUNTS: Record<'admin' | 'hr' | 'employee', SeededAccount> = {
   admin: {
@@ -595,6 +653,88 @@ export const SEEDED_ACCOUNTS: Record<'admin' | 'hr' | 'employee', SeededAccount>
     jobTitle: 'Software Engineer',
   },
 };
+
+/**
+ * One department manager per seeded department. Each manager gets a linked
+ * employee record, and `ensureDepartmentReporting` points the rest of the
+ * department at that record so the manager dashboard has a clear team scope.
+ */
+export const SEEDED_MANAGER_PASSWORD = 'Manager@WorkPulse2024';
+
+export const SEEDED_MANAGER_ACCOUNTS: SeededAccount[] = [
+  {
+    email: 'manager.engineering@workpulse.local',
+    password: SEEDED_MANAGER_PASSWORD,
+    role: 'manager',
+    fullName: 'Morgan Ellis',
+    employeeCode: 'WP-MGR-001',
+    department: 'Engineering',
+    jobTitle: 'Engineering Manager',
+  },
+  {
+    email: 'manager.marketing@workpulse.local',
+    password: SEEDED_MANAGER_PASSWORD,
+    role: 'manager',
+    fullName: 'Priya Nair',
+    employeeCode: 'WP-MGR-002',
+    department: 'Marketing',
+    jobTitle: 'Marketing Manager',
+  },
+  {
+    email: 'manager.sales@workpulse.local',
+    password: SEEDED_MANAGER_PASSWORD,
+    role: 'manager',
+    fullName: 'Daniel Cole',
+    employeeCode: 'WP-MGR-003',
+    department: 'Sales',
+    jobTitle: 'Sales Manager',
+  },
+  {
+    email: 'manager.hr@workpulse.local',
+    password: SEEDED_MANAGER_PASSWORD,
+    role: 'manager',
+    fullName: 'Grace Kim',
+    employeeCode: 'WP-MGR-004',
+    department: 'Human Resources',
+    jobTitle: 'People Manager',
+  },
+  {
+    email: 'manager.product@workpulse.local',
+    password: SEEDED_MANAGER_PASSWORD,
+    role: 'manager',
+    fullName: 'Owen Parker',
+    employeeCode: 'WP-MGR-005',
+    department: 'Product Management',
+    jobTitle: 'Product Manager',
+  },
+  {
+    email: 'manager.finance@workpulse.local',
+    password: SEEDED_MANAGER_PASSWORD,
+    role: 'manager',
+    fullName: 'Rachel Green',
+    employeeCode: 'WP-MGR-006',
+    department: 'Finance',
+    jobTitle: 'Finance Manager',
+  },
+  {
+    email: 'manager.customer-success@workpulse.local',
+    password: SEEDED_MANAGER_PASSWORD,
+    role: 'manager',
+    fullName: 'Isaac Reed',
+    employeeCode: 'WP-MGR-007',
+    department: 'Customer Support',
+    jobTitle: 'Customer Support Manager',
+  },
+  {
+    email: 'manager.operations@workpulse.local',
+    password: SEEDED_MANAGER_PASSWORD,
+    role: 'manager',
+    fullName: 'Nora Bennett',
+    employeeCode: 'WP-MGR-008',
+    department: 'Operations',
+    jobTitle: 'Operations Manager',
+  },
+];
 
 const SEED_HASH_PREFIX = 'seed_password_hash:';
 
@@ -623,14 +763,41 @@ async function writeSeedHash(db: Database, email: string, hash: string): Promise
 async function ensureSeededEmployeeRecord(db: Database, account: SeededAccount): Promise<void> {
   if (!account.employeeCode) return;
 
-  await insertEmployee(db, {
-    employee_code: account.employeeCode,
-    employee_name: account.fullName,
-    department: account.department ?? 'General',
-    job_title: account.jobTitle ?? 'Team Member',
-    status: 'Active',
-    email: account.email,
-  });
+  const department = account.department ?? 'General';
+  const jobTitle = account.jobTitle ?? 'Team Member';
+
+  const existing = await db.get<{ department: string | null; job_title: string | null }>(
+    'SELECT department, job_title FROM employees WHERE employee_code = ?',
+    account.employeeCode
+  );
+
+  if (!existing) {
+    await insertEmployee(db, {
+      employee_code: account.employeeCode,
+      employee_name: account.fullName,
+      department,
+      job_title: jobTitle,
+      status: 'Active',
+      email: account.email,
+    });
+    return;
+  }
+
+  // Reconcile seed-owned fields so renamed seed data (for example a manager
+  // moved from "HR" to "Human Resources") is applied to existing databases.
+  // An administrator's employee code link on the user row is never touched.
+  if (
+    (account.department && existing.department !== account.department) ||
+    (account.jobTitle && existing.job_title !== account.jobTitle)
+  ) {
+    await db.run(
+      'UPDATE employees SET department = ?, job_title = ? WHERE employee_code = ?',
+      department,
+      jobTitle,
+      account.employeeCode
+    );
+    console.log(`[Database] Reconciled seeded employee record (${account.employeeCode})`);
+  }
 }
 
 /**
@@ -759,6 +926,46 @@ export async function ensureSeededAccounts(db: Database): Promise<void> {
       // Demo accounts are a convenience; never block startup on one of them.
       console.error(`[Database] Error seeding demo account ${account.email}:`, seedErr);
     }
+  }
+
+  for (const account of SEEDED_MANAGER_ACCOUNTS) {
+    try {
+      await seedAccount(db, account);
+    } catch (seedErr) {
+      console.error(`[Database] Error seeding manager account ${account.email}:`, seedErr);
+    }
+  }
+
+  try {
+    await ensureDepartmentReporting(db);
+  } catch (reportErr) {
+    console.error('[Database] Error linking department managers:', reportErr);
+  }
+}
+
+/**
+ * Point each seeded employee at the manager for their department. Only empty
+ * links are filled, so an administrator's manual reassignment is preserved.
+ */
+export async function ensureDepartmentReporting(db: Database): Promise<void> {
+  const managers = await db.all<{ employee_id: string; department: string }[]>(
+    `SELECT employee_id, department FROM employees
+      WHERE employee_code IN (${SEEDED_MANAGER_ACCOUNTS.map(() => '?').join(', ')})`,
+    ...SEEDED_MANAGER_ACCOUNTS.map((account) => account.employeeCode ?? '')
+  );
+
+  for (const manager of managers) {
+    if (!manager.employee_id || !manager.department) continue;
+    await db.run(
+      `UPDATE employees
+          SET manager_employee_id = ?
+        WHERE department = ?
+          AND employee_id != ?
+          AND (manager_employee_id IS NULL OR manager_employee_id = '')`,
+      manager.employee_id,
+      manager.department,
+      manager.employee_id
+    );
   }
 }
 

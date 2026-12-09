@@ -13,6 +13,7 @@ const BASE_URL = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/
 const DEMO = {
   admin: { email: 'admin@workpulse.local', password: 'Admin@WorkPulse2024' },
   hr: { email: 'hr@workpulse.local', password: 'Hr@WorkPulse2024' },
+  manager: { email: 'manager.engineering@workpulse.local', password: 'Manager@WorkPulse2024' },
   employee: { email: 'employee@workpulse.local', password: 'Employee@WorkPulse2024' },
 };
 
@@ -75,6 +76,12 @@ async function main() {
   check('employee redirects to /dashboard', employeeBody.redirectUrl === '/dashboard');
   check('employee receives session cookie', Boolean(employee.cookie));
 
+  const manager = await login(DEMO.manager);
+  const managerBody = manager.data;
+  check('manager signs in', manager.response.ok && managerBody.role === 'manager', JSON.stringify(managerBody));
+  check('manager redirects to /dashboard', managerBody.redirectUrl === '/dashboard');
+  check('manager receives session cookie', Boolean(manager.cookie));
+
   console.log('\nLogin error handling');
   const wrong = await login({ ...DEMO.employee, password: 'not-the-password' });
   check('wrong password → 401 INVALID_CREDENTIALS', wrong.response.status === 401 && wrong.data.code === 'INVALID_CREDENTIALS', JSON.stringify(wrong.data));
@@ -92,12 +99,34 @@ async function main() {
   const adminUsers = await request('/api/admin/users', { cookie: admin.cookie });
   check('admin admin-users API → 200', adminUsers.status === 200, `status ${adminUsers.status}`);
 
+  const managerUsers = await request('/api/admin/users', { cookie: manager.cookie });
+  check('manager admin-users API → 403', managerUsers.status === 403, `status ${managerUsers.status}`);
+
+  const managerSummary = await request('/api/manager/summary', { cookie: manager.cookie });
+  const managerSummaryData = await managerSummary.json().catch(() => ({}));
+  check('manager department summary → 200', managerSummary.status === 200, `status ${managerSummary.status}`);
+  check(
+    'manager summary is scoped to their department',
+    managerSummaryData.department === 'Engineering' && Boolean(managerSummaryData.headcount),
+    JSON.stringify(managerSummaryData).slice(0, 200)
+  );
+
+  const adminSummary = await request('/api/manager/summary', { cookie: admin.cookie });
+  check('admin cannot read manager summary → 403', adminSummary.status === 403, `status ${adminSummary.status}`);
+
   const employeeWrite = await request('/api/workspace', {
     method: 'POST',
     cookie: employee.cookie,
     body: { action: 'create-employee', data: { employee_code: 'SHOULD-FAIL', full_name: 'Nope', department: 'QA' } },
   });
   check('employee cannot create employees → 403', employeeWrite.status === 403, `status ${employeeWrite.status}`);
+
+  const managerWrite = await request('/api/workspace', {
+    method: 'POST',
+    cookie: manager.cookie,
+    body: { action: 'create-employee', data: { employee_code: 'SHOULD-FAIL', full_name: 'Nope', department: 'QA' } },
+  });
+  check('manager cannot create employees → 403', managerWrite.status === 403, `status ${managerWrite.status}`);
 
   const hrSeed = await request('/api/workspace', {
     method: 'POST',
@@ -121,6 +150,30 @@ async function main() {
   check('employee sees own employee record', employeeCodes.includes('WP-DEMO-001'), employeeCodes.join(', '));
   check('employee cannot see other demo employees', !employeeCodes.includes('EMP001'), employeeCodes.join(', '));
 
+  const managerScoped = await request('/api/workspace?type=employees', { cookie: manager.cookie });
+  const managerScopedData = await managerScoped.json().catch(() => ({}));
+  const managerCodes = (managerScopedData.employees ?? []).map((row) => row.employee_code);
+
+  const adminDirectory = await request('/api/workspace?type=employees', { cookie: admin.cookie });
+  const adminDirectoryData = await adminDirectory.json().catch(() => ({}));
+  const allEmployees = adminDirectoryData.employees ?? [];
+  const otherDepartmentEmployee = allEmployees.find(
+    (row) => row.department && row.department !== 'Engineering'
+  );
+
+  check('manager directory request → 200', managerScoped.status === 200, `status ${managerScoped.status}`);
+  check('manager sees their own department record', managerCodes.includes('WP-MGR-001'), managerCodes.join(', ').slice(0, 200));
+  check(
+    'manager directory contains only Engineering employees',
+    (managerScopedData.employees ?? []).every((row) => row.department === 'Engineering'),
+    JSON.stringify((managerScopedData.employees ?? []).find((row) => row.department !== 'Engineering') ?? null)
+  );
+  check(
+    'manager cannot see another department',
+    !otherDepartmentEmployee || !managerCodes.includes(otherDepartmentEmployee.employee_code),
+    otherDepartmentEmployee ? `${otherDepartmentEmployee.employee_code} (${otherDepartmentEmployee.department})` : 'no other department seeded'
+  );
+
   const employeeAssessments = await request('/api/workspace?type=assessments', { cookie: employee.cookie });
   const assessmentData = await employeeAssessments.json().catch(() => ({}));
   const leakedAssessment = (assessmentData.assessments ?? []).find(
@@ -143,6 +196,9 @@ async function main() {
   const employeeEmployeesPage = await request('/employees', { cookie: employee.cookie, redirect: 'manual' });
   const employeesLocation = employeeEmployeesPage.headers.get('location') || '';
   check('employee /employees → redirected away', [307, 308].includes(employeeEmployeesPage.status) && !employeesLocation.includes('/employees'), `${employeeEmployeesPage.status} ${employeesLocation}`);
+
+  const managerEmployeesPage = await request('/employees', { cookie: manager.cookie, redirect: 'manual' });
+  check('manager /employees → 200 department directory', managerEmployeesPage.status === 200, `status ${managerEmployeesPage.status}`);
 
   const employeeSettingsPage = await request('/settings', { cookie: employee.cookie, redirect: 'manual' });
   const settingsLocation = employeeSettingsPage.headers.get('location') || '';
@@ -194,11 +250,17 @@ async function main() {
   const hrRecords = await request('/api/attendance/my-records', { cookie: hr.cookie });
   check('HR personal records → 200', hrRecords.status === 200, `status ${hrRecords.status}`);
 
+  const managerRecords = await request('/api/attendance/my-records', { cookie: manager.cookie });
+  check('manager personal records → 200', managerRecords.status === 200, `status ${managerRecords.status}`);
+
   const employeeTracker = await request('/api/attendance/admin-summary', { cookie: employee.cookie });
   check('employee cannot read org tracker → 403', employeeTracker.status === 403, `status ${employeeTracker.status}`);
 
   const hrTracker = await request('/api/attendance/admin-summary', { cookie: hr.cookie });
   check('HR cannot read org tracker → 403', hrTracker.status === 403, `status ${hrTracker.status}`);
+
+  const managerTracker = await request('/api/attendance/admin-summary', { cookie: manager.cookie });
+  check('manager cannot read org tracker → 403', managerTracker.status === 403, `status ${managerTracker.status}`);
 
   const adminTracker = await request('/api/attendance/admin-summary', { cookie: admin.cookie });
   const trackerData = await adminTracker.json().catch(() => ({}));
@@ -253,6 +315,13 @@ async function main() {
     body: { leaveId: 'not-a-real-leave', status: 'Approved' },
   });
   check('HR cannot review leave → 403', hrReview.status === 403, `status ${hrReview.status}`);
+
+  const managerReview = await request('/api/leaves/review', {
+    method: 'PATCH',
+    cookie: manager.cookie,
+    body: { leaveId: 'not-a-real-leave', status: 'Approved' },
+  });
+  check('manager cannot review leave → 403', managerReview.status === 403, `status ${managerReview.status}`);
 
   const adminReview = await request('/api/leaves/review', {
     method: 'PATCH',

@@ -5,7 +5,7 @@ import { attendanceErrorResponse } from '@/lib/attendance/http';
 
 /** Face-cam check-in for employees and HR partners. */
 export async function POST(request: NextRequest) {
-  const auth = await requireApiUser(['employee', 'hr']);
+  const auth = await requireApiUser(['employee', 'hr', 'manager']);
   if (auth.response) return auth.response;
 
   try {

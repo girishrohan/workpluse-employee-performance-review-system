@@ -158,6 +158,7 @@ export function AdminUsersPanel({ currentUserId }: { currentUserId: string }) {
                       >
                         <option value="admin">Administrator</option>
                         <option value="hr">HR partner</option>
+                        <option value="manager">Department manager</option>
                         <option value="employee">Employee</option>
                       </select>
                     </td>

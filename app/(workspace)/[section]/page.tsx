@@ -51,7 +51,7 @@ export default async function SectionPage({ params }: { params: Promise<{ sectio
 
   // The people directory is workspace-wide: employees must not be able to
   // browse other people's records by guessing this URL.
-  await requirePageRole(section === "employees" ? ["admin", "hr"] : ["admin", "hr", "employee"]);
+  await requirePageRole(section === "employees" ? ["admin", "hr", "manager"] : ["admin", "hr", "manager", "employee"]);
 
   return <WorkspaceView section={section as WorkspaceSection} />;
 }

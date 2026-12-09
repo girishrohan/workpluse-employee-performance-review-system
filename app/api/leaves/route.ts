@@ -8,7 +8,7 @@ import { attendanceErrorResponse } from '@/lib/attendance/http';
  * employees and HR partners only ever see their own requests.
  */
 export async function GET(request: NextRequest) {
-  const auth = await requireApiUser(['admin', 'hr', 'employee']);
+  const auth = await requireApiUser(['admin', 'hr', 'manager', 'employee']);
   if (auth.response) return auth.response;
 
   try {

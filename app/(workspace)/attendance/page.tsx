@@ -13,7 +13,7 @@ export const metadata: Metadata = pageMetadata({
 });
 
 export default async function AttendancePage() {
-  const session = await requirePageRole(["admin", "hr", "employee"]);
+  const session = await requirePageRole(["admin", "hr", "manager", "employee"]);
 
   if (canViewOrgAttendance(session.role)) {
     return <AdminAttendanceTracker />;

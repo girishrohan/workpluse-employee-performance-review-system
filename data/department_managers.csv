@@ -1,0 +1,9 @@
+department,manager_code,manager_name,manager_email
+Engineering,WP-MGR-001,Morgan Ellis,manager.engineering@workpulse.local
+Marketing,WP-MGR-002,Priya Nair,manager.marketing@workpulse.local
+Sales,WP-MGR-003,Daniel Cole,manager.sales@workpulse.local
+Human Resources,WP-MGR-004,Grace Kim,manager.hr@workpulse.local
+Product Management,WP-MGR-005,Owen Parker,manager.product@workpulse.local
+Finance,WP-MGR-006,Rachel Green,manager.finance@workpulse.local
+Customer Support,WP-MGR-007,Isaac Reed,manager.customer-success@workpulse.local
+Operations,WP-MGR-008,Nora Bennett,manager.operations@workpulse.local

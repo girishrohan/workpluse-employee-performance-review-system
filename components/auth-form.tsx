@@ -40,16 +40,6 @@ const SIGNUP_ERROR_MESSAGES: Record<string, string> = {
   UNEXPECTED_ERROR: "We couldn't create your account right now. Please try again in a moment.",
 };
 
-const DEMO_ACCOUNTS = [
-  { label: "Admin", email: "admin@workpulse.local", password: "Admin@WorkPulse2024" },
-  { label: "HR", email: "hr@workpulse.local", password: "Hr@WorkPulse2024" },
-  { label: "Employee", email: "employee@workpulse.local", password: "Employee@WorkPulse2024" },
-] as const;
-
-const SHOW_DEMO_ACCOUNTS =
-  process.env.NODE_ENV !== "production" &&
-  process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS !== "false";
-
 function getAuthErrorMessage(code: string | undefined, message: string, isSignup: boolean): string {
   const messages = isSignup ? SIGNUP_ERROR_MESSAGES : LOGIN_ERROR_MESSAGES;
   if (code && messages[code]) return messages[code];
@@ -178,13 +168,6 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
     }
   }
 
-  function fillDemoAccount(account: (typeof DEMO_ACCOUNTS)[number]) {
-    setEmail(account.email);
-    setPassword(account.password);
-    setError("");
-    setUrlErrorDismissed(true);
-  }
-
   return (
     <main className="auth-page">
       <div className="auth-aside" aria-hidden="true">
@@ -267,26 +250,6 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
             )}
             <button className="button button-primary button-full" type="submit" disabled={pending}>{pending ? "Please wait…" : isSignup ? "Create account" : "Sign in"}<ArrowRight size={17} aria-hidden="true" /></button>
           </form>
-
-          {!isSignup && SHOW_DEMO_ACCOUNTS && (
-            <div className="demo-accounts">
-              <p>Try a seeded demo account</p>
-              <div className="demo-account-grid">
-                {DEMO_ACCOUNTS.map((account) => (
-                  <button
-                    key={account.email}
-                    className="demo-account"
-                    type="button"
-                    onClick={() => fillDemoAccount(account)}
-                  >
-                    <strong>{account.label}</strong>
-                    <span>{account.email}</span>
-                  </button>
-                ))}
-              </div>
-              <small>Available only in local development. Use named accounts in production.</small>
-            </div>
-          )}
 
           <p className="auth-switch">{isSignup ? "Already have an account?" : "New to WorkPulse?"} <Link href={isSignup ? "/auth/login" : "/auth/sign-up"}>{isSignup ? "Sign in" : "Create an account"}</Link></p>
           <p className="auth-legal">Your workspace is private to your account. Ask an administrator if you need access.</p>

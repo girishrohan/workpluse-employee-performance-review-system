@@ -14,3 +14,28 @@
 | `peer_review_score` | Float | Peer feedback rating | 1.0 - 5.0 rating |
 | `communication_score` | Float | Collaboration & communication rating | 1.0 - 5.0 rating |
 | `performance_category` | Target Class | Categorical performance label (ML target) | `Needs Support`, `Moderate`, `High` |
+
+## Department managers and reporting relationships
+
+`data/department_managers.csv` defines one manager per department. In the
+application database every employee in `department` has
+`employees.manager_employee_id` pointing at the manager's `employee_id`
+(seeded by `ensureDepartmentReporting` in `lib/db/client.ts`).
+
+| Field | Description |
+|---|---|
+| `department` | Department the manager leads |
+| `manager_code` | Employee code of the manager's linked employee record |
+| `manager_name` | Display name |
+| `manager_email` | Sign-in account (`Manager@WorkPulse2024` by default) |
+
+| Department | Manager code | Manager |
+|---|---|---|
+| Engineering | `WP-MGR-001` | Morgan Ellis |
+| Marketing | `WP-MGR-002` | Priya Nair |
+| Sales | `WP-MGR-003` | Daniel Cole |
+| Human Resources | `WP-MGR-004` | Grace Kim |
+| Product Management | `WP-MGR-005` | Owen Parker |
+| Finance | `WP-MGR-006` | Rachel Green |
+| Customer Support | `WP-MGR-007` | Isaac Reed |
+| Operations | `WP-MGR-008` | Nora Bennett |

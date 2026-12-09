@@ -111,7 +111,7 @@ function transformAssessment(row: DbRow): AssessmentView {
 
 export async function GET(request: NextRequest) {
   try {
-    const auth = await requireApiUser(['admin', 'hr', 'employee']);
+    const auth = await requireApiUser(['admin', 'hr', 'manager', 'employee']);
     if (auth.response) return auth.response;
 
     const db = await getDb();

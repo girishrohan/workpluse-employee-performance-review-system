@@ -1,10 +1,11 @@
 import type { UserRole } from './types';
 
-export const ROLES: readonly UserRole[] = ['admin', 'hr', 'employee'] as const;
+export const ROLES: readonly UserRole[] = ['admin', 'hr', 'manager', 'employee'] as const;
 
 export const ROLE_LABELS: Record<UserRole, string> = {
   admin: 'Administrator',
   hr: 'HR partner',
+  manager: 'Department manager',
   employee: 'Employee',
 };
 
@@ -17,9 +18,11 @@ export function roleRedirect(role: UserRole): string {
   return role === 'hr' ? '/employees' : '/dashboard';
 }
 
-/** People directory / employee records are org-wide: admin + HR only. */
+/** People directory / employee records are org-wide: admin + HR only.
+ *  Managers may view the directory, but their data scope is limited to the
+ *  department they lead (see `lib/auth/scope.ts`). */
 export function canViewDirectory(role: UserRole): boolean {
-  return role === 'admin' || role === 'hr';
+  return role === 'admin' || role === 'hr' || role === 'manager';
 }
 
 /** Create, edit and delete employees / cycles / assessments. */
@@ -43,16 +46,17 @@ export function canSeedWorkspace(role: UserRole): boolean {
 }
 
 /**
- * Attendance is self-service for employees and HR partners. Administrators
- * review organization-wide attendance instead of checking themselves in.
+ * Attendance is self-service for employees, HR partners, and department
+ * managers. Administrators review organization-wide attendance instead of
+ * checking themselves in.
  */
 export function canMarkAttendance(role: UserRole): boolean {
-  return role === 'employee' || role === 'hr';
+  return role === 'employee' || role === 'hr' || role === 'manager';
 }
 
-/** Leave applications are submitted by employees and HR partners. */
+/** Leave applications are submitted by employees, HR partners, and managers. */
 export function canApplyLeave(role: UserRole): boolean {
-  return role === 'employee' || role === 'hr';
+  return role === 'employee' || role === 'hr' || role === 'manager';
 }
 
 /** Only an administrator reviews and approves leave requests. */
@@ -65,13 +69,18 @@ export function canViewOrgAttendance(role: UserRole): boolean {
   return role === 'admin';
 }
 
+/** Department-scoped manager dashboard (headcount, performance, attendance). */
+export function canViewManagerDashboard(role: UserRole): boolean {
+  return role === 'manager';
+}
+
 /**
  * Route access used by the optimistic proxy check. The authoritative checks
  * still live in the DAL (pages) and route handlers.
  */
 export const PROTECTED_ROUTES: ReadonlyArray<{ prefix: string; roles: readonly UserRole[] }> = [
   { prefix: '/dashboard', roles: ROLES },
-  { prefix: '/employees', roles: ['admin', 'hr'] },
+  { prefix: '/employees', roles: ['admin', 'hr', 'manager'] },
   { prefix: '/cycles', roles: ROLES },
   { prefix: '/assessments', roles: ROLES },
   { prefix: '/attendance', roles: ROLES },

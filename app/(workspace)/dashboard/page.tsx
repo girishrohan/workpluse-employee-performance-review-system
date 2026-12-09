@@ -11,6 +11,6 @@ export const metadata: Metadata = pageMetadata({
 });
 
 export default async function DashboardPage() {
-  await requirePageRole(["admin", "hr", "employee"]);
+  await requirePageRole(["admin", "hr", "manager", "employee"]);
   return <WorkspaceView section="dashboard" />;
 }

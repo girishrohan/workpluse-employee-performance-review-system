@@ -5,7 +5,7 @@ import { attendanceErrorResponse } from '@/lib/attendance/http';
 
 /** Personal attendance + leave calendar for employees and HR partners. */
 export async function GET(request: NextRequest) {
-  const auth = await requireApiUser(['employee', 'hr']);
+  const auth = await requireApiUser(['employee', 'hr', 'manager']);
   if (auth.response) return auth.response;
 
   try {

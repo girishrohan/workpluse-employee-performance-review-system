@@ -143,7 +143,7 @@ JSON `{ "error": "...", "code": "..." }` with `401`/`403`.
 
 ### `POST /api/attendance/check-in`
 
-Roles: `employee`, `hr`.
+Roles: `employee`, `hr`, `manager`.
 
 ```json
 { "faceVerified": true, "confidence": 0.94 }
@@ -172,7 +172,7 @@ Errors: `400 FACE_NOT_VERIFIED`, `409 ON_APPROVED_LEAVE`, `403` for admin.
 
 ### `GET /api/attendance/my-records?month=YYYY-MM`
 
-Roles: `employee`, `hr`.
+Roles: `employee`, `hr`, `manager`.
 
 Returns `{ month, timezone, lateAfter, workDate, todayRecord, records, leaves,
 balances, summary }`. `summary` contains `present`, `late`, `absent`, `onLeave`,
@@ -189,11 +189,11 @@ filter only narrows the returned roster.
 ### `GET /api/leaves?status=`
 
 Roles: all. Admins receive the organization queue (max 200, pending first).
-HR/employees receive only their own requests. Also returns yearly balances.
+HR/employees/managers receive only their own requests. Also returns yearly balances.
 
 ### `POST /api/leaves/apply`
 
-Roles: `employee`, `hr`.
+Roles: `employee`, `hr`, `manager`.
 
 ```json
 {
