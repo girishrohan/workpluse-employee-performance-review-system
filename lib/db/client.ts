@@ -4,6 +4,7 @@ import { resolve, join, dirname } from 'path';
 import { existsSync, mkdirSync, copyFileSync } from 'fs';
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
+import { ensureReviewGovernanceSchema } from '@/lib/reviews/schema';
 
 /**
  * Thin adapter that exposes the same `get` / `all` / `run` / `exec` API that the
@@ -18,7 +19,7 @@ import { randomUUID } from 'crypto';
  * without Python or native build-tool requirements.
  */
 export type SqlParam = InValue | undefined | null;
-type QueryParam = SqlParam | Date | boolean;
+type QueryParam = SqlParam | Date | boolean | number;
 
 type SqlExecutor = Pick<Client, 'execute' | 'executeMultiple'>;
 
@@ -190,11 +191,16 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
       id TEXT PRIMARY KEY,
       email TEXT NOT NULL UNIQUE,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'employee' CHECK (role IN ('admin', 'hr', 'manager', 'employee')),
+      role TEXT NOT NULL DEFAULT 'employee' CHECK (role IN ('super_admin', 'admin', 'hr', 'manager', 'employee')),
       full_name TEXT NOT NULL,
       employee_code TEXT,
       is_active INTEGER NOT NULL DEFAULT 1,
       password_changed_at TEXT,
+      manager_user_id TEXT,
+      department TEXT,
+      mfa_enabled INTEGER NOT NULL DEFAULT 0,
+      deactivated_at TEXT,
+      last_login_at TEXT,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
@@ -236,6 +242,21 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
     if (!colNames.has('password_changed_at')) {
       await db.run('ALTER TABLE users ADD COLUMN password_changed_at TEXT');
     }
+    if (!colNames.has('manager_user_id')) {
+      await db.run('ALTER TABLE users ADD COLUMN manager_user_id TEXT');
+    }
+    if (!colNames.has('department')) {
+      await db.run('ALTER TABLE users ADD COLUMN department TEXT');
+    }
+    if (!colNames.has('mfa_enabled')) {
+      await db.run('ALTER TABLE users ADD COLUMN mfa_enabled INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!colNames.has('deactivated_at')) {
+      await db.run('ALTER TABLE users ADD COLUMN deactivated_at TEXT');
+    }
+    if (!colNames.has('last_login_at')) {
+      await db.run('ALTER TABLE users ADD COLUMN last_login_at TEXT');
+    }
 
     // Existing sessions do not carry a password version. Backfilling makes
     // every pre-upgrade session stale, so users sign in once after deployment.
@@ -249,14 +270,20 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
   }
 
   // 1b. SQLite cannot alter a CHECK constraint. Rebuild the users table when
-  //     an older deployment still only allows admin/hr/employee, so the
-  //     department `manager` role can be inserted and assigned.
+  //     an older deployment still lacks newer roles (manager, super_admin) or
+  //     the IT-admin org columns.
   try {
     const usersDefinition = await db.get<{ sql: string }>(
       "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'"
     );
     const definition = usersDefinition?.sql ?? '';
-    if (definition && !definition.includes("'manager'")) {
+    const needsRoleRebuild =
+      Boolean(definition) && (!definition.includes("'manager'") || !definition.includes("'super_admin'"));
+    const needsColumnRebuild =
+      Boolean(definition) &&
+      (!definition.includes('manager_user_id') || !definition.includes('deactivated_at'));
+
+    if (needsRoleRebuild || needsColumnRebuild) {
       const info = await db.all<{ name: string }[]>('PRAGMA table_info(users)');
       const existing = new Set(info.map((column) => column.name));
       const targetColumns = [
@@ -268,6 +295,11 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
         'employee_code',
         'is_active',
         'password_changed_at',
+        'manager_user_id',
+        'department',
+        'mfa_enabled',
+        'deactivated_at',
+        'last_login_at',
         'created_at',
         'updated_at',
       ];
@@ -275,28 +307,33 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
       const columnList = available.map((column) => `"${column}"`).join(', ');
 
       await db.run('PRAGMA foreign_keys = OFF');
-      await db.run('DROP TABLE IF EXISTS users_manager_migration');
+      await db.run('DROP TABLE IF EXISTS users_role_migration');
       await db.run(`
-        CREATE TABLE users_manager_migration (
+        CREATE TABLE users_role_migration (
           id TEXT PRIMARY KEY,
           email TEXT NOT NULL UNIQUE,
           password_hash TEXT NOT NULL,
-          role TEXT NOT NULL DEFAULT 'employee' CHECK (role IN ('admin', 'hr', 'manager', 'employee')),
+          role TEXT NOT NULL DEFAULT 'employee' CHECK (role IN ('super_admin', 'admin', 'hr', 'manager', 'employee')),
           full_name TEXT NOT NULL,
           employee_code TEXT,
           is_active INTEGER NOT NULL DEFAULT 1,
           password_changed_at TEXT,
+          manager_user_id TEXT,
+          department TEXT,
+          mfa_enabled INTEGER NOT NULL DEFAULT 0,
+          deactivated_at TEXT,
+          last_login_at TEXT,
           created_at TEXT DEFAULT CURRENT_TIMESTAMP,
           updated_at TEXT DEFAULT CURRENT_TIMESTAMP
         )
       `);
       await db.run(
-        `INSERT INTO users_manager_migration (${columnList}) SELECT ${columnList} FROM users`
+        `INSERT INTO users_role_migration (${columnList}) SELECT ${columnList} FROM users`
       );
       await db.run('DROP TABLE users');
-      await db.run('ALTER TABLE users_manager_migration RENAME TO users');
+      await db.run('ALTER TABLE users_role_migration RENAME TO users');
       await db.run('PRAGMA foreign_keys = ON');
-      console.log('[Database] Rebuilt users table to allow the manager role');
+      console.log('[Database] Rebuilt users table for super_admin/manager roles and org columns');
     }
   } catch (roleMigErr) {
     console.error('[Database] users role migration notice:', roleMigErr);
@@ -438,6 +475,19 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
     await ensureTasksTable(db);
   } catch (tasksMigErr) {
     console.error('[Database] Tasks schema migration failed:', tasksMigErr);
+  }
+
+  try {
+    await ensureSystemTables(db);
+  } catch (systemMigErr) {
+    console.error('[Database] System tables migration failed:', systemMigErr);
+  }
+
+  // 10. Review-cycle governance (templates, participants, entries, audits).
+  try {
+    await ensureReviewGovernanceSchema(db);
+  } catch (reviewMigErr) {
+    console.error('[Database] Review governance schema migration failed:', reviewMigErr);
   }
 }
 
@@ -603,6 +653,50 @@ export async function ensureTasksTable(db: Database): Promise<void> {
   }
 }
 
+/**
+ * System-admin tables: immutable-ish audit trail + system/integration/security
+ * configuration. Safe to call repeatedly.
+ */
+export async function ensureSystemTables(db: Database): Promise<void> {
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS audit_logs (
+      id TEXT PRIMARY KEY,
+      actor_user_id TEXT,
+      actor_email TEXT,
+      actor_role TEXT,
+      action TEXT NOT NULL,
+      target_type TEXT,
+      target_id TEXT,
+      summary TEXT NOT NULL,
+      metadata_json TEXT,
+      ip_address TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  const auditIndexes = [
+    'CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor_user_id)',
+    'CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs(action)',
+  ];
+  for (const statement of auditIndexes) {
+    try {
+      await db.run(statement);
+    } catch (indexErr) {
+      console.error('[Database] Audit log index notice:', indexErr);
+    }
+  }
+
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS system_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_by TEXT,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+}
+
 async function ensureColumns(
   db: Database,
   table: 'attendance' | 'leave_requests' | 'tasks',
@@ -636,7 +730,7 @@ export interface NewEmployeeInput {
  * Insert an employee row on both the current schema (TEXT UUID id) and legacy
  * schemas (INTEGER AUTOINCREMENT id). Passing a UUID to an INTEGER PRIMARY KEY
  * makes SQLite raise a datatype mismatch, which `INSERT OR IGNORE` silently
- * swallows — the reason the demo employee record was missing.
+ * swallows â€” the reason the demo employee record was missing.
  */
 export async function insertEmployee(
   db: Database,
@@ -871,7 +965,7 @@ async function ensureSeededEmployeeRecord(db: Database, account: SeededAccount):
  * Password strategy:
  *  - New account: hash and store the documented default, remember that hash.
  *  - Existing account with no seed marker (legacy DB): verify the stored hash
- *    against the default. If it differs, repair it — this fixes the stale
+ *    against the default. If it differs, repair it â€” this fixes the stale
  *    hashes that caused "email and password don't match" for HR/Employee.
  *  - Existing account with a marker: if the stored hash changed, the user
  *    intentionally changed their password, so we leave it alone.
@@ -944,7 +1038,7 @@ async function seedAccount(db: Database, account: SeededAccount): Promise<void> 
     }
   } else if (storedHash !== marker && verifiedDefault && storedHash) {
     // Hash drifted but still matches the documented password (e.g. rehash
-    // with different rounds) — remember the new hash so we don't loop.
+    // with different rounds) â€” remember the new hash so we don't loop.
     await writeSeedHash(db, account.email, storedHash);
   }
 
@@ -1078,11 +1172,11 @@ export async function ensureSampleData(db: Database): Promise<void> {
     if (Number(periodCount?.count ?? 0) === 0) {
       await db.run(
         `INSERT INTO performance_periods (period_id, name, start_date, end_date, status) VALUES (?, ?, ?, ?, ?)`,
-        randomUUID(), 'FY2026 · H1 Mid-Year Review', '2026-01-01', '2026-06-30', 'Active'
+        randomUUID(), 'FY2026 Â· H1 Mid-Year Review', '2026-01-01', '2026-06-30', 'Active'
       );
       await db.run(
         `INSERT INTO performance_periods (period_id, name, start_date, end_date, status) VALUES (?, ?, ?, ?, ?)`,
-        randomUUID(), 'FY2025 · Q4 Annual Review', '2025-10-01', '2025-12-31', 'Completed'
+        randomUUID(), 'FY2025 Â· Q4 Annual Review', '2025-10-01', '2025-12-31', 'Completed'
       );
     }
   } catch (sampleErr) {
@@ -1363,3 +1457,4 @@ export async function initSchema(): Promise<void> {
   const db = await getDb();
   await autoMigrateSchema(db);
 }
+

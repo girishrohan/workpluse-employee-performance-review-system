@@ -4,6 +4,7 @@ import { hashPassword, validatePasswordStrength } from '@/lib/auth/password';
 import { buildSessionPayload, setSession } from '@/lib/auth/session';
 import { ensureSeededAccounts, getDb } from '@/lib/db/client';
 import { roleRedirect } from '@/lib/auth/roles';
+import { loadSystemSettings } from '@/lib/system/settings';
 import type { UserRole } from '@/lib/auth/types';
 
 function fail(error: string, code: string, status: number) {
@@ -47,7 +48,8 @@ export async function POST(request: NextRequest) {
       return fail('Please enter a valid email address', 'INVALID_EMAIL', 400);
     }
 
-    const passwordValidation = validatePasswordStrength(password);
+    const system = await loadSystemSettings().catch(() => null);
+    const passwordValidation = validatePasswordStrength(password, system?.passwordMinLength ?? 8);
     if (!passwordValidation.valid) {
       return fail(passwordValidation.message ?? 'Choose a stronger password.', 'WEAK_PASSWORD', 400);
     }

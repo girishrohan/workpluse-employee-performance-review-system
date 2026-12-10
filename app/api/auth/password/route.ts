@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/auth/api-guard';
 import { getUserById, updateUserPassword } from '@/lib/auth/user';
 import { hashPassword, validatePasswordStrength, verifyPassword } from '@/lib/auth/password';
+import { loadSystemSettings } from '@/lib/system/settings';
 import { buildSessionPayload, setSession } from '@/lib/auth/session';
 
 export async function POST(request: NextRequest) {
@@ -29,7 +30,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const strength = validatePasswordStrength(newPassword);
+  const system = await loadSystemSettings().catch(() => null);
+  const strength = validatePasswordStrength(newPassword, system?.passwordMinLength ?? 8);
   if (!strength.valid) {
     return NextResponse.json(
       { error: strength.message ?? 'Choose a stronger password.', code: 'WEAK_PASSWORD' },

@@ -1,0 +1,115 @@
+﻿import "server-only";
+import type { Database } from "@/lib/db/client";
+
+export async function ensureReviewGovernanceSchema(db: Database): Promise<void> {
+  // Extend performance_periods with config (safe additive migration)
+  try {
+    const cols = await db.all<{ name: string }[]>("PRAGMA table_info(performance_periods)");
+    const names = new Set(cols.map((c) => c.name));
+    if (!names.has("config_json")) await db.run("ALTER TABLE performance_periods ADD COLUMN config_json TEXT");
+    if (!names.has("cycle_type")) await db.run("ALTER TABLE performance_periods ADD COLUMN cycle_type TEXT DEFAULT 'annual'");
+    if (!names.has("template_id")) await db.run("ALTER TABLE performance_periods ADD COLUMN template_id TEXT");
+  } catch (e) {
+    console.error("[Reviews] performance_periods migration notice:", e);
+  }
+
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS review_templates (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      department TEXT,
+      level TEXT,
+      rating_scale_max INTEGER NOT NULL DEFAULT 5,
+      competencies_json TEXT NOT NULL DEFAULT '[]',
+      questions_json TEXT NOT NULL DEFAULT '[]',
+      created_by TEXT NOT NULL,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS review_participants (
+      id TEXT PRIMARY KEY,
+      cycle_id TEXT NOT NULL,
+      employee_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      current_stage TEXT NOT NULL DEFAULT 'self',
+      self_submitted_at TEXT,
+      peer_submitted_at TEXT,
+      manager_submitted_at TEXT,
+      skip_level_submitted_at TEXT,
+      hr_signed_off_at TEXT,
+      released_at TEXT,
+      acknowledged_at TEXT,
+      final_score REAL,
+      outcome_tag TEXT NOT NULL DEFAULT 'none',
+      outcome_note TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(cycle_id, employee_id)
+    )
+  `);
+
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS review_entries (
+      id TEXT PRIMARY KEY,
+      participant_id TEXT NOT NULL,
+      cycle_id TEXT NOT NULL,
+      employee_id TEXT NOT NULL,
+      author_user_id TEXT NOT NULL,
+      author_role TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'draft',
+      rating REAL,
+      responses_json TEXT NOT NULL DEFAULT '{}',
+      comment TEXT NOT NULL DEFAULT '',
+      submitted_at TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS review_peer_feedback (
+      id TEXT PRIMARY KEY,
+      participant_id TEXT NOT NULL,
+      cycle_id TEXT NOT NULL,
+      employee_id TEXT NOT NULL,
+      author_user_id TEXT NOT NULL,
+      is_anonymous INTEGER NOT NULL DEFAULT 1,
+      rating REAL,
+      comment TEXT NOT NULL DEFAULT '',
+      submitted_at TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS review_audit_log (
+      id TEXT PRIMARY KEY,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT NOT NULL,
+      cycle_id TEXT,
+      participant_id TEXT,
+      actor_user_id TEXT NOT NULL,
+      actor_role TEXT NOT NULL,
+      action TEXT NOT NULL,
+      old_value TEXT,
+      new_value TEXT,
+      reason TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  // Helpful indexes (best-effort)
+  const idx = [
+    "CREATE INDEX IF NOT EXISTS idx_review_participants_cycle ON review_participants(cycle_id)",
+    "CREATE INDEX IF NOT EXISTS idx_review_participants_employee ON review_participants(employee_id)",
+    "CREATE INDEX IF NOT EXISTS idx_review_entries_participant ON review_entries(participant_id)",
+    "CREATE INDEX IF NOT EXISTS idx_review_entries_cycle ON review_entries(cycle_id)",
+    "CREATE INDEX IF NOT EXISTS idx_review_audit_cycle ON review_audit_log(cycle_id)",
+    "CREATE INDEX IF NOT EXISTS idx_review_audit_entity ON review_audit_log(entity_type, entity_id)",
+  ];
+  for (const s of idx) { try { await db.run(s); } catch { /* ignore */ } }
+}

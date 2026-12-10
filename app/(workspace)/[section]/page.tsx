@@ -1,10 +1,10 @@
-import type { Metadata } from "next";
+﻿import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { WorkspaceView, type WorkspaceSection } from "@/components/workspace-view";
 import { requirePageRole } from "@/lib/auth/dal";
 import { pageMetadata } from "@/lib/seo";
 
-const sections = new Set<WorkspaceSection>(["employees", "cycles", "assessments"]);
+const sections = new Set<WorkspaceSection>(["employees", "cycles", "assessments", "reviews"]);
 
 const sectionMetadata: Partial<Record<WorkspaceSection, { title: string; description: string }>> = {
   employees: {
@@ -18,6 +18,10 @@ const sectionMetadata: Partial<Record<WorkspaceSection, { title: string; descrip
   assessments: {
     title: "Assessments",
     description: "Review recorded scores and written feedback in WorkPulse.",
+  },
+  reviews: {
+    title: "Review governance",
+    description: "Manage review stages, calibration, approvals, and outcomes.",
   },
 };
 
@@ -49,8 +53,6 @@ export default async function SectionPage({ params }: { params: Promise<{ sectio
   const { section } = await params;
   if (!sections.has(section as WorkspaceSection)) notFound();
 
-  // The people directory is workspace-wide: employees must not be able to
-  // browse other people's records by guessing this URL.
   await requirePageRole(section === "employees" ? ["admin", "hr", "manager"] : ["admin", "hr", "manager", "employee"]);
 
   return <WorkspaceView section={section as WorkspaceSection} />;

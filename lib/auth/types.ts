@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'hr' | 'manager' | 'employee';
+export type UserRole = 'super_admin' | 'admin' | 'hr' | 'manager' | 'employee';
 
 export interface User {
   id: string;
@@ -10,6 +10,11 @@ export interface User {
   is_active?: number;
   /** Version marker used to invalidate sessions when the password changes. */
   password_changed_at: string | null;
+  manager_user_id?: string | null;
+  department?: string | null;
+  mfa_enabled?: number;
+  deactivated_at?: string | null;
+  last_login_at?: string | null;
   created_at: string;
   updated_at: string;
 }

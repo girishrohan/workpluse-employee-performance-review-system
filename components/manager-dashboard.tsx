@@ -221,7 +221,9 @@ export function ManagerDashboard() {
                   <h2>Headcount by role</h2>
                   <p>How your department is composed</p>
                 </div>
-                <span className="panel-icon"><Users size={19} /></span>
+                <button className="button button-outline button-sm" type="button" onClick={() => mutate()}>
+                  <RefreshCw size={14} /> Refresh
+                </button>
               </div>
               <div className="manager-breakdown">
                 {ROLE_ORDER.map((role) => {

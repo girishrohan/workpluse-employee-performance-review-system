@@ -2,6 +2,7 @@ import 'server-only';
 import { createHash, randomBytes, randomUUID } from 'crypto';
 import { getDb } from '../db/client';
 import { hashPassword, validatePasswordStrength } from './password';
+import { loadSystemSettings } from '@/lib/system/settings';
 import { getUserByEmail } from './user';
 import { getAppUrl, getMailProvider, sendPasswordResetEmail } from './mailer';
 
@@ -151,7 +152,8 @@ export async function resetPasswordWithToken(
   password: string
 ): Promise<ResetPasswordResult> {
   const token = typeof tokenInput === 'string' ? tokenInput.trim() : '';
-  const strength = validatePasswordStrength(password);
+  const system = await loadSystemSettings().catch(() => null);
+  const strength = validatePasswordStrength(password, system?.passwordMinLength ?? 8);
   if (!token || !strength.valid) {
     return { ok: false, code: token ? 'WEAK_PASSWORD' : 'INVALID_TOKEN' };
   }

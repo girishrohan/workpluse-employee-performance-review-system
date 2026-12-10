@@ -5,6 +5,7 @@ import { createToken } from '@/lib/auth/jwt';
 import { buildSessionPayload, setSession } from '@/lib/auth/session';
 import { getDb, ensureSeededAccounts } from '@/lib/db/client';
 import { isUserRole, roleRedirect } from '@/lib/auth/roles';
+import { recordAuditEvent } from '@/lib/audit/log';
 
 function errorResponse(message: string, code: string, status: number) {
   return NextResponse.json({ error: message, code }, { status });
@@ -108,6 +109,14 @@ export async function POST(request: NextRequest) {
 
     if (!isPasswordValid) {
       console.warn(`[Auth API] Login failed: password mismatch for ${normalizedEmail}`);
+      await recordAuditEvent({
+        actor: { userId: user.id, email: user.email, role: user.role },
+        action: 'auth.login_failed',
+        targetType: 'user',
+        targetId: user.id,
+        summary: `Failed login (invalid password) for ${user.email}`,
+        metadata: { reason: 'INVALID_CREDENTIALS' },
+      });
       return errorResponse(
         'That email and password do not match. Check your credentials and try again.',
         'INVALID_CREDENTIALS',
@@ -140,6 +149,23 @@ export async function POST(request: NextRequest) {
     }
 
     const redirectUrl = roleRedirect(user.role);
+
+    // Best-effort: last-login marker + audit trail (never blocks sign-in).
+    try {
+      const db = await getDb();
+      await db.run(`UPDATE users SET last_login_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`, user.id);
+    } catch (markErr) {
+      console.error('[Auth API] Failed to update last_login_at:', markErr);
+    }
+    await recordAuditEvent({
+      actor: { userId: user.id, email: user.email, role: user.role },
+      action: 'auth.login_success',
+      targetType: 'user',
+      targetId: user.id,
+      summary: `User signed in (${user.email})`,
+      metadata: { role: user.role },
+    });
+
     const response = NextResponse.json({
       success: true,
       redirectUrl,

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import { getDb, insertEmployee, type Database, type SqlParam } from '@/lib/db/client';
 import { requireApiUser } from '@/lib/auth/api-guard';
+import { isSystemAdmin } from '@/lib/auth/roles';
 import { getDataScope, employeeScopeSql } from '@/lib/auth/scope';
 
 /**
@@ -143,8 +144,10 @@ export async function GET(request: NextRequest) {
       cycles = rows.map(transformCycle);
     }
 
-    // Assessments are private: employees may only read their own reviews.
-    if (type === 'all' || type === 'assessments') {
+    // Assessments contain private review scores/feedback. IT/Super Admins can
+    // manage the system but do not get active review content by default.
+    const reviewsRestricted = isSystemAdmin(auth.session.role);
+    if ((type === 'all' || type === 'assessments') && !reviewsRestricted) {
       const assessmentScope = employeeScopeSql(scope);
       const rows = await db.all<DbRow[]>(
         `SELECT * FROM assessments ${assessmentScope.clause} ORDER BY created_at DESC`,
@@ -153,7 +156,15 @@ export async function GET(request: NextRequest) {
       assessments = rows.map(transformAssessment);
     }
 
-    return NextResponse.json({ employees, cycles, assessments });
+    return NextResponse.json({
+      employees,
+      cycles,
+      assessments,
+      reviewsRestricted,
+      reviewsRestrictionReason: reviewsRestricted
+        ? 'Private review scores and evaluation content are restricted for system administrators. HR owns review content.'
+        : null,
+    });
   } catch (error) {
     console.error('Workspace data error:', error);
     return NextResponse.json({ error: 'Failed to load workspace data' }, { status: 500 });
@@ -162,11 +173,19 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireApiUser(['admin', 'hr']);
+    const auth = await requireApiUser(['super_admin', 'admin', 'hr']);
     if (auth.response) return auth.response;
 
     const body = await request.json();
     const { action, data } = body;
+
+    // Separation of duties: HR owns review content/calibration artifacts.
+    if (String(action).includes('assessment') && auth.session.role !== 'hr') {
+      return NextResponse.json(
+        { error: 'Only HR can create or modify review assessments. System admins do not have access to private review content.' },
+        { status: 403 }
+      );
+    }
 
     const db = await getDb();
 
@@ -266,12 +285,19 @@ export async function POST(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const auth = await requireApiUser(['admin', 'hr']);
+    const auth = await requireApiUser(['super_admin', 'admin', 'hr']);
     if (auth.response) return auth.response;
 
     const db = await getDb();
     const body = await request.json();
     const { type, id, ...rest } = body;
+
+    if (type === 'assessment' && auth.session.role !== 'hr') {
+      return NextResponse.json(
+        { error: 'Only HR can modify review assessments.' },
+        { status: 403 }
+      );
+    }
     
     if (type === 'employee') {
       const { full_name, email, department, job_title, status, hire_date } = rest;
@@ -345,13 +371,20 @@ export async function PUT(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const auth = await requireApiUser(['admin', 'hr']);
+    const auth = await requireApiUser(['super_admin', 'admin', 'hr']);
     if (auth.response) return auth.response;
 
     const db = await getDb();
     const { searchParams } = new URL(request.url);
     const type = searchParams.get('type');
     const id = searchParams.get('id');
+
+    if (type === 'assessment' && auth.session.role !== 'hr') {
+      return NextResponse.json(
+        { error: 'Only HR can delete review assessments.' },
+        { status: 403 }
+      );
+    }
     
     if (!type || !id) {
       return NextResponse.json({ error: 'Missing type or id' }, { status: 400 });

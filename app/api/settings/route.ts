@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/auth/api-guard';
 import { canManageWorkspaceSettings } from '@/lib/auth/roles';
 import { getDb, type Database } from '@/lib/db/client';
+import { recordAuditEvent } from '@/lib/audit/log';
 import {
   DEFAULT_WORKSPACE_SETTINGS,
   type KpiDefinition,
@@ -169,7 +170,7 @@ export async function PUT(request: NextRequest) {
   if (!canManageWorkspaceSettings(auth.session.role)) {
     return NextResponse.json(
       {
-        error: 'Only administrators and HR partners can change workspace settings.',
+        error: 'Only HR partners can change review/workspace policy settings. System admins manage security and integrations separately.',
         code: 'FORBIDDEN',
       },
       { status: 403 }
@@ -197,6 +198,14 @@ export async function PUT(request: NextRequest) {
     await saveSetting(db, KEYS.defaultCycleWeeks, String(parsed.value.defaultCycleWeeks));
     await saveSetting(db, KEYS.reminderLeadDays, String(parsed.value.reminderLeadDays));
     await saveSetting(db, KEYS.kpis, JSON.stringify(parsed.value.kpis));
+
+    await recordAuditEvent({
+      actor: auth.session,
+      action: 'settings.workspace_updated',
+      targetType: 'workspace_settings',
+      summary: 'Updated workspace review defaults/KPI settings',
+      metadata: { workspaceName: parsed.value.workspaceName },
+    });
 
     return NextResponse.json({
       success: true,

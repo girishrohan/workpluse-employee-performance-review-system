@@ -1,0 +1,317 @@
+﻿import { NextRequest, NextResponse } from "next/server";
+import { randomUUID } from "crypto";
+import { getDb } from "@/lib/db/client";
+import { requireApiUser } from "@/lib/auth/api-guard";
+import { getDataScope, employeeScopeSql } from "@/lib/auth/scope";
+import { writeAudit, toJson, parseJson } from "@/lib/reviews/service";
+import { ensureReviewsReady, listTemplates, createTemplate, getCycleConfig, saveCycleConfig, syncParticipants, listParticipants, listEntries, upsertEntry, markStageSubmitted, reopenParticipant, reassignManager, setFinalScore, releaseParticipant, acknowledgeParticipant, setOutcome, listAudit, getParticipant } from "@/lib/reviews/repo";
+import { assertReason, clampScore, getConfigFromRow } from "@/lib/reviews/service";
+
+function err(message: string, status = 400) { return NextResponse.json({ error: message }, { status }); }
+
+export async function GET(request: NextRequest) {
+  const auth = await requireApiUser(["admin","hr","manager","employee"]);
+  if (auth.response) return auth.response;
+  const { searchParams } = new URL(request.url);
+  const action = searchParams.get("action") || "overview";
+  const cycleId = searchParams.get("cycle_id") || "";
+  try {
+    const db = await getDb();
+    await ensureReviewsReady(db);
+    const scope = await getDataScope(auth.session);
+
+    if (action === "templates") {
+      return NextResponse.json({ templates: await listTemplates(db) });
+    }
+
+    if (action === "cycle-config") {
+      if (!cycleId) return err("cycle_id is required");
+      const config = await getCycleConfig(db, cycleId);
+      return NextResponse.json({ config });
+    }
+
+    if (action === "participants") {
+      if (!cycleId) return err("cycle_id is required");
+      // managers/employees scoped to their own records; HR/admin wide
+      const participants = await listParticipants(db, cycleId, scope);
+      const config = await getCycleConfig(db, cycleId);
+      // completion summary
+      const summary = {
+        total: participants.length,
+        self: participants.filter(p=>p.self_submitted_at).length,
+        peer: participants.filter(p=>p.peer_submitted_at).length,
+        manager: participants.filter(p=>p.manager_submitted_at).length,
+        skip_level: participants.filter(p=>p.skip_level_submitted_at).length,
+        hr_signoff: participants.filter(p=>p.hr_signed_off_at).length,
+        released: participants.filter(p=>p.released_at).length,
+        acknowledged: participants.filter(p=>p.acknowledged_at).length,
+      };
+      return NextResponse.json({ participants, config, summary });
+    }
+
+    if (action === "entries") {
+      const participantId = searchParams.get("participant_id") || "";
+      if (!participantId) return err("participant_id is required");
+      const participant = await getParticipant(db, participantId);
+      if (!participant) return err("Participant not found", 404);
+      // access check
+      if (!scope.isWide && !scope.employeeIds.includes(participant.employee_id)) return err("Forbidden", 403);
+      const entries = await listEntries(db, participantId);
+      // hide peer authorship when anonymous unless admin/hr
+      const config = await getCycleConfig(db, participant.cycle_id);
+      const redacted = entries.map((e: any) => {
+        if (e.stage === "peer" && config.peer_feedback_anonymous && auth.session.role !== "admin" && auth.session.role !== "hr") {
+          return { ...e, author_user_id: null, author_role: "peer", anonymous: true };
+        }
+        return { ...e, anonymous: false };
+      });
+      // also include peer feedback table
+      const peerRows = await db.all<any[]>("SELECT * FROM review_peer_feedback WHERE participant_id = ? ORDER BY created_at ASC", participantId);
+      const peer = peerRows.map(r => ({
+        id: r.id, rating: r.rating, comment: r.comment, submitted_at: r.submitted_at,
+        author_user_id: (config.peer_feedback_anonymous && auth.session.role !== "admin" && auth.session.role !== "hr") ? null : r.author_user_id,
+        anonymous: !!r.is_anonymous,
+      }));
+      return NextResponse.json({ participant, entries: redacted, peer, config });
+    }
+
+    if (action === "calibration") {
+      if (!cycleId) return err("cycle_id is required");
+      if (!["admin","hr","manager"].includes(auth.session.role)) return err("Forbidden", 403);
+      // managers only see own scope (department) via participant list scope
+      const participants = await listParticipants(db, cycleId, scope);
+      // aggregate manager ratings / scores
+      const rows = [];
+      for (const p of participants) {
+        const mgr = await db.get<any>("SELECT rating, comment, author_user_id FROM review_entries WHERE participant_id=? AND stage='manager' AND status='submitted' ORDER BY updated_at DESC LIMIT 1", p.id);
+        const flags: string[] = [];
+        const comment = String(mgr?.comment ?? "");
+        if (/(always|never|attitude|personality|lazy|stupid)/i.test(comment)) flags.push("language");
+        if (comment.trim().length > 0 && comment.trim().length < 15) flags.push("too_short");
+        if (mgr?.rating != null && p.final_score != null && Math.abs(Number(mgr.rating) * 20 - Number(p.final_score)) > 25) flags.push("large_adjustment");
+        rows.push({
+          participant_id: p.id,
+          employee_id: p.employee_id,
+          employee_name: p.employee_name,
+          department: p.department,
+          manager_score: mgr?.rating != null ? Number(mgr.rating) : null,
+          final_score: p.final_score,
+          status: p.status,
+          outcome_tag: p.outcome_tag,
+          flags,
+        });
+      }
+      // distribution by department
+      const byDept: Record<string, {count:number; avg:number|null; scores:number[]}> = {};
+      for (const r of rows) {
+        const k = r.department || "Unassigned";
+        byDept[k] = byDept[k] || {count:0, avg:null, scores:[]};
+        byDept[k].count++;
+        if (r.final_score != null) byDept[k].scores.push(Number(r.final_score));
+        else if (r.manager_score != null) byDept[k].scores.push(Number(r.manager_score) * 20);
+      }
+      const distribution = Object.entries(byDept).map(([department,v]) => ({ department, count: v.count, avg: v.scores.length? +(v.scores.reduce((a,b)=>a+b,0)/v.scores.length).toFixed(1): null }));
+      return NextResponse.json({ rows, distribution });
+    }
+
+    if (action === "audit") {
+      if (!cycleId) return err("cycle_id is required");
+      if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
+      const audits = await listAudit(db, cycleId, 200);
+      return NextResponse.json({ audits });
+    }
+
+    if (action === "export") {
+      if (!cycleId) return err("cycle_id is required");
+      if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
+      const format = (searchParams.get("format") || "json").toLowerCase();
+      const participants = await listParticipants(db, cycleId, { isWide: true, employeeIds: [] });
+      const audits = await listAudit(db, cycleId, 1000);
+      const payload = { cycle_id: cycleId, exported_at: new Date().toISOString(), participants, audits };
+      if (format === "csv") {
+        const header = ["employee_name","employee_code","department","status","current_stage","final_score","outcome_tag","outcome_note","acknowledged_at","released_at"]; 
+        const lines = [header.join(",")];
+        for (const p of participants) {
+          lines.push(header.map(h => {
+            const v = (p as any)[h] ?? "";
+            const s = String(v).replace(/"/g,'""');
+            return `"${s}"`;
+          }).join(","));
+        }
+        return new NextResponse(lines.join("\n"), { status: 200, headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="review-cycle-${cycleId}.csv"` } });
+      }
+      return new NextResponse(JSON.stringify(payload, null, 2), { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Content-Disposition": `attachment; filename="review-cycle-${cycleId}.json"` } });
+    }
+
+    return err("Unknown action", 400);
+  } catch (e: any) {
+    console.error("reviews GET error", e);
+    return NextResponse.json({ error: e?.message || "Failed" }, { status: 500 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const auth = await requireApiUser(["admin","hr","manager","employee"]);
+  if (auth.response) return auth.response;
+  const body = await request.json().catch(() => ({}));
+  const action = String(body?.action || "");
+  try {
+    const db = await getDb();
+    await ensureReviewsReady(db);
+    const scope = await getDataScope(auth.session);
+    const actor = { id: auth.session.userId, role: auth.session.role };
+
+    if (action === "create-template") {
+      if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
+      const template = await createTemplate(db, actor.id, body.data || {});
+      return NextResponse.json({ template }, { status: 201 });
+    }
+
+    if (action === "save-cycle-config") {
+      if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
+      const cycleId = String(body.cycle_id || "");
+      if (!cycleId) return err("cycle_id is required");
+      const config = await saveCycleConfig(db, cycleId, body.config || {}, actor);
+      return NextResponse.json({ config });
+    }
+
+    if (action === "sync-participants") {
+      if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
+      const cycleId = String(body.cycle_id || "");
+      if (!cycleId) return err("cycle_id is required");
+      const result = await syncParticipants(db, cycleId, actor);
+      return NextResponse.json(result);
+    }
+
+    if (action === "submit-entry") {
+      const participantId = String(body.participant_id || "");
+      const stage = String(body.stage || "");
+      if (!participantId || !stage) return err("participant_id and stage are required");
+      const participant = await getParticipant(db, participantId);
+      if (!participant) return err("Participant not found", 404);
+      // access rules
+      if (stage === "self") {
+        // employee can submit only for own record
+        if (!scope.isWide && !scope.employeeIds.includes(participant.employee_id)) return err("Forbidden", 403);
+        // ensure it's actually the self owner (narrow: ownEmployeeId)
+        if (auth.session.role === "employee" && scope.ownEmployeeId !== participant.employee_id) return err("Forbidden", 403);
+        // employees/managers/hr/admin all may have own record, but only the subject should self-review
+        if (auth.session.role !== "admin" && auth.session.role !== "hr" && scope.ownEmployeeId !== participant.employee_id) return err("Only the employee can submit a self-review.", 403);
+      } else if (stage === "peer") {
+        // any authenticated employee/manager/hr/admin except the subject can submit peer feedback
+        if (scope.ownEmployeeId && scope.ownEmployeeId === participant.employee_id) return err("You cannot submit peer feedback for yourself.", 403);
+      } else if (stage === "manager" || stage === "skip_level") {
+        if (!["admin","hr","manager"].includes(auth.session.role)) return err("Forbidden", 403);
+        if (auth.session.role === "manager" && !scope.employeeIds.includes(participant.employee_id)) return err("Forbidden", 403);
+      } else if (stage === "hr_signoff") {
+        if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
+      } else {
+        return err("Invalid stage");
+      }
+
+      const config = await getCycleConfig(db, participant.cycle_id);
+      const template = config.template_id ? await db.get<any>("SELECT * FROM review_templates WHERE id=?", config.template_id) : null;
+      const scaleMax = template?.rating_scale_max ? Number(template.rating_scale_max) : 5;
+      const rating = body.rating === null || body.rating === undefined || body.rating === "" ? null : clampScore(Number(body.rating), scaleMax);
+      const comment = String(body.comment ?? "").trim();
+      const responses = body.responses && typeof body.responses === "object" ? body.responses : {};
+      const submit = body.submit !== false;
+
+      if (stage === "peer") {
+        // store in peer feedback table (anonymous option)
+        await db.run(`INSERT INTO review_peer_feedback (id, participant_id, cycle_id, employee_id, author_user_id, is_anonymous, rating, comment, submitted_at, created_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?)`,
+          randomUUID(), participant.id, participant.cycle_id, participant.employee_id, actor.id, config.peer_feedback_anonymous ? 1 : 0,
+          rating, comment, submit ? new Date().toISOString() : null, new Date().toISOString());
+        if (submit) await db.run("UPDATE review_participants SET peer_submitted_at=?, updated_at=? WHERE id=?", new Date().toISOString(), new Date().toISOString(), participant.id);
+        await writeAudit(db, { entity_type:"participant", entity_id: participant.id, cycle_id: participant.cycle_id, participant_id: participant.id, actor_user_id: actor.id, actor_role: actor.role, action:"peer_feedback_submitted", old_value:null, new_value: toJson({rating, anonymous: config.peer_feedback_anonymous}), reason:null });
+        return NextResponse.json({ ok: true });
+      }
+
+      await upsertEntry(db, { participantId: participant.id, cycleId: participant.cycle_id, employeeId: participant.employee_id, authorUserId: actor.id, authorRole: actor.role, stage, rating, comment, responses, submit });
+      if (submit) {
+        await markStageSubmitted(db, participant.id, stage);
+        // when manager submits, also set a provisional final score if none
+        if (stage === "manager" && rating != null) {
+          const current = await db.get<any>("SELECT final_score FROM review_participants WHERE id=?", participant.id);
+          if (current && current.final_score == null) {
+            const scaled = Math.round((rating / scaleMax) * 1000) / 10; // 0-100
+            await db.run("UPDATE review_participants SET final_score=?, updated_at=? WHERE id=?", scaled, new Date().toISOString(), participant.id);
+          }
+        }
+        if (stage === "hr_signoff") {
+          // mark approved handled in markStageSubmitted
+        }
+      }
+      await writeAudit(db, { entity_type:"participant", entity_id: participant.id, cycle_id: participant.cycle_id, participant_id: participant.id, actor_user_id: actor.id, actor_role: actor.role, action:`${stage}_${submit ? "submitted":"saved"}`, old_value:null, new_value: toJson({rating, submitted: submit}), reason:null });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === "reopen") {
+      if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
+      const reason = assertReason(body.reason);
+      if (!reason) return err("A reason (min 3 chars) is required to reopen.");
+      await reopenParticipant(db, String(body.participant_id||""), String(body.stage||"self") as any, actor, reason);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === "reassign-manager") {
+      if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
+      const reason = assertReason(body.reason);
+      if (!reason) return err("A reason is required to reassign a reviewer.");
+      const result = await reassignManager(db, String(body.employee_id||""), body.new_manager_employee_id ? String(body.new_manager_employee_id) : null, actor, reason);
+      return NextResponse.json(result);
+    }
+
+    if (action === "adjust-score") {
+      if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
+      const reason = assertReason(body.reason);
+      if (!reason) return err("A reason is required to adjust a final rating.");
+      const result = await setFinalScore(db, String(body.participant_id||""), Number(body.final_score), actor, reason);
+      return NextResponse.json(result);
+    }
+
+    if (action === "release") {
+      if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
+      await releaseParticipant(db, String(body.participant_id||""), actor);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === "release-all") {
+      if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
+      const cycleId = String(body.cycle_id||"");
+      if (!cycleId) return err("cycle_id is required");
+      const participants = await listParticipants(db, cycleId, { isWide: true, employeeIds: [] });
+      let released = 0;
+      for (const p of participants) {
+        if (p.status === "approved") { await releaseParticipant(db, p.id, actor); released++; }
+      }
+      return NextResponse.json({ released });
+    }
+
+    if (action === "acknowledge") {
+      const participantId = String(body.participant_id||"");
+      const p = await getParticipant(db, participantId);
+      if (!p) return err("Participant not found", 404);
+      if (!scope.isWide && scope.ownEmployeeId !== p.employee_id) return err("Forbidden", 403);
+      if (auth.session.role === "employee" && scope.ownEmployeeId !== p.employee_id) return err("Forbidden", 403);
+      // manager/hr/admin can acknowledge only if it's their own record; keep simple:
+      if (scope.ownEmployeeId !== p.employee_id && !["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
+      // allow the subject (any role) to acknowledge own released review
+      if (scope.ownEmployeeId !== p.employee_id) return err("Only the employee can acknowledge their review.", 403);
+      await acknowledgeParticipant(db, participantId, actor);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === "set-outcome") {
+      if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
+      await setOutcome(db, String(body.participant_id||""), String(body.outcome_tag||"none") as any, body.outcome_note ? String(body.outcome_note) : null, actor);
+      return NextResponse.json({ ok: true });
+    }
+
+    return err("Unknown action", 400);
+  } catch (e: any) {
+    console.error("reviews POST error", e);
+    return NextResponse.json({ error: e?.message || "Failed" }, { status: 500 });
+  }
+}

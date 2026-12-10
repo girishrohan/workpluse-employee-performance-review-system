@@ -1,6 +1,8 @@
-import { NextRequest, NextResponse } from 'next/server';
+﻿import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db/client';
 import { requireApiUser } from '@/lib/auth/api-guard';
+import { ensureReviewsReady } from '@/lib/reviews/repo';
+import { normalizeConfig, toJson } from '@/lib/reviews/service';
 
 export async function PUT(request: NextRequest) {
   const auth = await requireApiUser(['admin', 'hr']);
@@ -8,14 +10,13 @@ export async function PUT(request: NextRequest) {
 
   try {
     const db = await getDb();
+    await ensureReviewsReady(db);
     const body = await request.json();
-    const { status, name, starts_on, ends_on } = body;
+    const { status, name, starts_on, ends_on, config } = body;
 
     const { pathname } = new URL(request.url);
     const id = pathname.split('/').filter(Boolean).pop() || '';
-    if (!id) {
-      return NextResponse.json({ error: 'Cycle ID required' }, { status: 400 });
-    }
+    if (!id) return NextResponse.json({ error: 'Cycle ID required' }, { status: 400 });
 
     const updates: string[] = [];
     const values: any[] = [];
@@ -24,15 +25,19 @@ export async function PUT(request: NextRequest) {
     if (name !== undefined) { updates.push('name = ?'); values.push(name); }
     if (starts_on !== undefined) { updates.push('start_date = ?'); values.push(starts_on); }
     if (ends_on !== undefined) { updates.push('end_date = ?'); values.push(ends_on); }
-
-    if (updates.length === 0) {
-      return NextResponse.json({ error: 'No updates provided' }, { status: 400 });
+    if (config !== undefined) {
+      const normalized = normalizeConfig(config);
+      updates.push('config_json = ?'); values.push(toJson(normalized));
+      updates.push('cycle_type = ?'); values.push(normalized.cycle_type);
+      updates.push('template_id = ?'); values.push(normalized.template_id);
     }
+
+    if (updates.length === 0) return NextResponse.json({ error: 'No updates provided' }, { status: 400 });
 
     values.push(id);
     await db.run(`UPDATE performance_periods SET ${updates.join(', ')} WHERE period_id = ?`, ...values);
-
-    const cycle = await db.get('SELECT * FROM performance_periods WHERE period_id = ?', id);
+    const row = await db.get<any>('SELECT period_id as id, name, start_date as starts_on, end_date as ends_on, status, cycle_type, template_id, config_json, created_at FROM performance_periods WHERE period_id = ?', id);
+    const cycle = row ? { ...row, config: row.config_json ? JSON.parse(row.config_json) : null } : row;
     return NextResponse.json({ cycle });
   } catch (error) {
     console.error('Update cycle error:', error);
@@ -46,13 +51,16 @@ export async function DELETE(request: NextRequest) {
 
   try {
     const db = await getDb();
+    await ensureReviewsReady(db);
     const { pathname } = new URL(request.url);
     const id = pathname.split('/').filter(Boolean).pop() || '';
-    if (!id) {
-      return NextResponse.json({ error: 'Cycle ID required' }, { status: 400 });
-    }
+    if (!id) return NextResponse.json({ error: 'Cycle ID required' }, { status: 400 });
 
     await db.run('DELETE FROM assessments WHERE period_id = ?', id);
+    await db.run('DELETE FROM review_entries WHERE cycle_id = ?', id);
+    await db.run('DELETE FROM review_peer_feedback WHERE cycle_id = ?', id);
+    await db.run('DELETE FROM review_participants WHERE cycle_id = ?', id);
+    await db.run('DELETE FROM review_audit_log WHERE cycle_id = ?', id);
     await db.run('DELETE FROM performance_periods WHERE period_id = ?', id);
     return NextResponse.json({ success: true });
   } catch (error) {

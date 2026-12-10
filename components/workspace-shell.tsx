@@ -1,8 +1,9 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useSWRConfig } from "swr";
 import {
   Activity,
   ArrowUpRight,
@@ -33,7 +34,7 @@ type NavItem = {
 
 const ALL_ROLES: readonly UserRole[] = ["admin", "hr", "manager", "employee"];
 const PEOPLE_ROLES: readonly UserRole[] = ["admin", "hr", "manager"];
-/** Department tasks are a manager ↔ employee workflow; admin/HR are excluded. */
+/** Department tasks are a manager â†” employee workflow; admin/HR are excluded. */
 const TASK_ROLES: readonly UserRole[] = ["manager", "employee"];
 
 const navigation: NavItem[] = [
@@ -42,6 +43,7 @@ const navigation: NavItem[] = [
   { href: "/tasks", label: "Tasks", icon: ListChecks, roles: TASK_ROLES },
   { href: "/cycles", label: "Review cycles", icon: CalendarDays, roles: ALL_ROLES },
   { href: "/assessments", label: "Assessments", icon: ClipboardCheck, roles: ALL_ROLES },
+  { href: "/reviews", label: "Review hub", icon: Activity, roles: ALL_ROLES },
   { href: "/attendance", label: "Attendance", icon: Clock3, roles: ALL_ROLES },
   { href: "/profile", label: "My profile", icon: UserRound, roles: ALL_ROLES },
   { href: "/settings", label: "Settings", icon: Cog, roles: ALL_ROLES },
@@ -64,6 +66,7 @@ export function WorkspaceShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { mutate: clearSwrCache } = useSWRConfig();
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -190,6 +193,8 @@ export function WorkspaceShell({
     } catch (error) {
       console.error("Sign-out request failed", error);
     }
+    // Prevent cross-user stale data when another account signs in next.
+    await clearSwrCache(() => true, undefined, { revalidate: false }).catch(() => undefined);
     router.replace("/auth/login");
     router.refresh();
   }
@@ -304,7 +309,7 @@ export function WorkspaceShell({
                   disabled={signingOut}
                 >
                   <LogOut size={16} aria-hidden="true" />
-                  {signingOut ? "Signing out…" : "Sign out"}
+                  {signingOut ? "Signing outâ€¦" : "Sign out"}
                 </button>
               </div>
             )}
@@ -352,9 +357,10 @@ export function WorkspaceShell({
         <footer className="workspace-footer">
           <Link href="/dashboard">WorkPulse</Link>
           <span>Performance with purpose</span>
-          <span>© {new Date().getFullYear()} WorkPulse</span>
+          <span>Â© {new Date().getFullYear()} WorkPulse</span>
         </footer>
       </div>
     </div>
   );
 }
+

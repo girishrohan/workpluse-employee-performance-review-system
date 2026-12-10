@@ -19,8 +19,10 @@ import {
 } from "lucide-react";
 import { AdminUsersPanel } from "@/components/admin-users-panel";
 import {
+  canManageSystemSettings,
   canManageUsers,
   canManageWorkspaceSettings,
+  canViewAuditLogs,
   ROLE_LABELS,
 } from "@/lib/auth/roles";
 import type { UserRole } from "@/lib/auth/types";
@@ -79,6 +81,7 @@ export function SettingsView({
   const router = useRouter();
   const canManageWorkspace = canManageWorkspaceSettings(role);
   const canManageUserAccounts = canManageUsers(role);
+  const canManageSystem = canManageSystemSettings(role);
 
   const { data, error, isLoading, mutate } = useSWR<SettingsResponse>(
     canManageWorkspace ? "workspace-settings" : null,
@@ -303,6 +306,12 @@ export function SettingsView({
           )}
           {canManageUserAccounts && (
             <a href="#users"><Users size={15} aria-hidden="true" /> People &amp; access</a>
+          )}
+          {canManageSystem && (
+            <>
+              <a href="#system"><ShieldCheck size={15} aria-hidden="true" /> System / IT</a>
+              <a href="#audit"><ShieldCheck size={15} aria-hidden="true" /> Audit log</a>
+            </>
           )}
         </aside>
 
@@ -583,8 +592,163 @@ export function SettingsView({
               <AdminUsersPanel currentUserId={userId} />
             </div>
           )}
+
+          {canManageSystemSettings(role) && <SystemAdminPanel />}
         </div>
       </div>
+    </>
+  );
+}
+
+type SystemSettingsPayload = {
+  companyName: string;
+  logoUrl: string;
+  globalTimezone: string;
+  passwordMinLength: number;
+  sessionTimeoutHours: number;
+  mfaRequiredForPrivileged: boolean;
+  ssoEnabled: boolean;
+  ssoProvider: string;
+  ssoDomain: string;
+  slackWebhookUrl: string;
+  teamsWebhookUrl: string;
+  emailProvider: 'env' | 'resend' | 'smtp';
+  hrisSyncEnabled: boolean;
+  hrisEndpoint: string;
+  retentionMonths: number;
+  archiveReviewsAfterRetention: boolean;
+};
+
+type AuditLog = {
+  id: string;
+  actorEmail: string | null;
+  actorRole: string | null;
+  action: string;
+  summary: string;
+  createdAt: string;
+};
+
+function SystemAdminPanel() {
+  const { data, mutate } = useSWR<{ settings: SystemSettingsPayload; env: { resendConfigured: boolean; smtpConfigured: boolean } }>(
+    '/api/admin/system-settings',
+    async (url: string) => {
+      const r = await fetch(url, { cache: 'no-store' });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'Failed to load system settings');
+      return j;
+    },
+    { revalidateOnFocus: false }
+  );
+  const { data: auditData } = useSWR<{ logs: AuditLog[] }>(
+    '/api/admin/audit-logs?limit=50',
+    async (url: string) => {
+      const r = await fetch(url, { cache: 'no-store' });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'Failed to load audit logs');
+      return j;
+    },
+    { revalidateOnFocus: false }
+  );
+  const [draft, setDraft] = useState<SystemSettingsPayload | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const s = draft ?? data?.settings;
+  if (!s) return <div className="loading-panel">Loading system settings…</div>;
+
+  function set<K extends keyof SystemSettingsPayload>(key: K, value: SystemSettingsPayload[K]) {
+    setDraft((cur) => ({ ...(cur ?? data!.settings), [key]: value }));
+  }
+
+  async function save() {
+    setSaving(true);
+    setMsg(null);
+    try {
+      const r = await fetch('/api/admin/system-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(s),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'Save failed');
+      setDraft(j.settings);
+      await mutate();
+      setMsg('System settings saved.');
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : 'Save failed');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <section className="panel settings-panel settings-section" id="system">
+        <div className="panel-toolbar">
+          <div>
+            <p className="eyebrow">SYSTEM / IT ADMIN</p>
+            <h2>Security, integrations & compliance</h2>
+            <p>System identity, auth/security policy, integrations, and retention. Private review content remains HR-owned.</p>
+          </div>
+          <span className="panel-icon"><ShieldCheck size={19} /></span>
+        </div>
+        {msg && <p className="settings-note"><span>{msg}</span></p>}
+        <div className="data-form">
+          <label className="field"><span>Company / workspace name</span><input value={s.companyName} onChange={(e) => set('companyName', e.target.value)} /></label>
+          <label className="field"><span>Logo URL</span><input value={s.logoUrl} onChange={(e) => set('logoUrl', e.target.value)} placeholder="https://..." /></label>
+          <label className="field"><span>Global timezone</span><input value={s.globalTimezone} onChange={(e) => set('globalTimezone', e.target.value)} placeholder="UTC" /></label>
+          <label className="field"><span>Min password length</span><input type="number" min={8} max={128} value={s.passwordMinLength} onChange={(e) => set('passwordMinLength', Number(e.target.value))} /></label>
+          <label className="field"><span>Session timeout (hours)</span><input type="number" min={1} max={168} value={s.sessionTimeoutHours} onChange={(e) => set('sessionTimeoutHours', Number(e.target.value))} /></label>
+          <label className="field"><span>Retention (months)</span><input type="number" min={1} max={240} value={s.retentionMonths} onChange={(e) => set('retentionMonths', Number(e.target.value))} /></label>
+          <label className="field field-wide"><span>Slack webhook URL</span><input value={s.slackWebhookUrl} onChange={(e) => set('slackWebhookUrl', e.target.value)} placeholder="https://hooks.slack.com/..." /></label>
+          <label className="field field-wide"><span>Teams webhook URL</span><input value={s.teamsWebhookUrl} onChange={(e) => set('teamsWebhookUrl', e.target.value)} placeholder="https://..." /></label>
+          <label className="field field-wide"><span>HRIS sync endpoint</span><input value={s.hrisEndpoint} onChange={(e) => set('hrisEndpoint', e.target.value)} placeholder="https://..." /></label>
+          <label className="field"><span>Email provider</span>
+            <select value={s.emailProvider} onChange={(e) => set('emailProvider', e.target.value as SystemSettingsPayload['emailProvider'])}>
+              <option value="env">Use environment (Resend/SMTP)</option>
+              <option value="resend">Resend</option>
+              <option value="smtp">SMTP</option>
+            </select>
+          </label>
+          <label className="field"><span>SSO provider (config)</span><input value={s.ssoProvider} onChange={(e) => set('ssoProvider', e.target.value)} placeholder="google / okta / azuread" /></label>
+          <label className="field"><span>SSO domain</span><input value={s.ssoDomain} onChange={(e) => set('ssoDomain', e.target.value)} placeholder="company.com" /></label>
+          <label className="admin-active-toggle"><input type="checkbox" checked={s.ssoEnabled} onChange={(e) => set('ssoEnabled', e.target.checked)} /> SSO enabled (config flag)</label>
+          <label className="admin-active-toggle"><input type="checkbox" checked={s.mfaRequiredForPrivileged} onChange={(e) => set('mfaRequiredForPrivileged', e.target.checked)} /> Require MFA for privileged roles (policy flag)</label>
+          <label className="admin-active-toggle"><input type="checkbox" checked={s.hrisSyncEnabled} onChange={(e) => set('hrisSyncEnabled', e.target.checked)} /> HRIS sync enabled</label>
+          <label className="admin-active-toggle"><input type="checkbox" checked={s.archiveReviewsAfterRetention} onChange={(e) => set('archiveReviewsAfterRetention', e.target.checked)} /> Archive reviews after retention window</label>
+        </div>
+        <div className="form-actions">
+          <button className="button button-primary" type="button" onClick={save} disabled={saving}>
+            <Save size={15} /> {saving ? 'Saving…' : 'Save system settings'}
+          </button>
+        </div>
+        <p className="settings-note"><ShieldCheck size={18} /><span>Secrets (SMTP password, Resend API key) stay in environment variables; this panel stores non-secret config and policy.</span></p>
+      </section>
+
+      <section className="panel settings-panel settings-section" id="audit">
+        <div className="panel-toolbar">
+          <div>
+            <p className="eyebrow">COMPLIANCE</p>
+            <h2>Audit log</h2>
+            <p>Privileged actions, auth events, and configuration changes.</p>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>TIME</th><th>ACTOR</th><th>ACTION</th><th>SUMMARY</th></tr></thead>
+            <tbody>
+              {(auditData?.logs ?? []).map((log) => (
+                <tr key={log.id}>
+                  <td>{log.createdAt ? new Date(log.createdAt).toLocaleString() : '—'}</td>
+                  <td>{log.actorEmail ?? 'system'} <small>({log.actorRole ?? 'n/a'})</small></td>
+                  <td><code>{log.action}</code></td>
+                  <td>{log.summary}</td>
+                </tr>
+              ))}
+              {!auditData?.logs?.length && <tr><td colSpan={4}>No audit events recorded yet.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </>
   );
 }

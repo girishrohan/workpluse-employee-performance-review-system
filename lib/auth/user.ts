@@ -13,6 +13,11 @@ function rowToUser(row: any): User {
     employee_code: row.employee_code ?? null,
     is_active: row.is_active === undefined || row.is_active === null ? 1 : Number(row.is_active),
     password_changed_at: row.password_changed_at ?? null,
+    manager_user_id: row.manager_user_id ?? null,
+    department: row.department ?? null,
+    mfa_enabled: row.mfa_enabled === undefined || row.mfa_enabled === null ? 0 : Number(row.mfa_enabled),
+    deactivated_at: row.deactivated_at ?? null,
+    last_login_at: row.last_login_at ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at ?? row.created_at,
   };

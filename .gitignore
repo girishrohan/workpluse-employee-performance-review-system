@@ -25,3 +25,5 @@ node_modules/
 .next/
 next-env.d.ts
 vite.config.ts.backup
+.vercel
+.env*

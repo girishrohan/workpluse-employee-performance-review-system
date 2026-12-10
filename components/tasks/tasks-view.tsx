@@ -355,6 +355,9 @@ function ManagerTasks({
             <p>{data?.department ? `${data.department} · assigned by ${fullName}` : "Tasks you assigned"}</p>
           </div>
           <div className="tasks-toolbar-actions">
+            <button className="button button-outline button-sm" type="button" onClick={onRefresh}>
+              <RefreshCw size={14} /> Refresh
+            </button>
             <label className="tasks-filter">
               <span>Status</span>
               <select value={statusFilter} onChange={(event) => onStatusFilter(event.target.value as "" | TaskStatus)}>

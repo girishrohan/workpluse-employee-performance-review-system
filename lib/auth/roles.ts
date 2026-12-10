@@ -1,8 +1,9 @@
 import type { UserRole } from './types';
 
-export const ROLES: readonly UserRole[] = ['admin', 'hr', 'manager', 'employee'] as const;
+export const ROLES: readonly UserRole[] = ['super_admin', 'admin', 'hr', 'manager', 'employee'] as const;
 
 export const ROLE_LABELS: Record<UserRole, string> = {
+  super_admin: 'Super Admin (IT)',
   admin: 'Administrator',
   hr: 'HR partner',
   manager: 'Department manager',
@@ -18,11 +19,15 @@ export function roleRedirect(role: UserRole): string {
   return role === 'hr' ? '/employees' : '/dashboard';
 }
 
-/** People directory / employee records are org-wide: admin + HR only.
- *  Managers may view the directory, but their data scope is limited to the
- *  department they lead (see `lib/auth/scope.ts`). */
+/** System/IT admin: manages identity, access, security, integrations, audit. */
+export function isSystemAdmin(role: UserRole): boolean {
+  return role === 'super_admin' || role === 'admin';
+}
+
+/** People directory / employee records. System admins and HR are org-wide;
+ *  managers are limited to the department they lead (see `lib/auth/scope.ts`). */
 export function canViewDirectory(role: UserRole): boolean {
-  return role === 'admin' || role === 'hr' || role === 'manager';
+  return isSystemAdmin(role) || role === 'hr' || role === 'manager';
 }
 
 /** Create, edit and delete employees / cycles / assessments. */
@@ -30,19 +35,40 @@ export function canWriteWorkspaceData(role: UserRole): boolean {
   return role === 'admin' || role === 'hr';
 }
 
-/** Workspace name, review defaults and KPI weights. */
+/**
+ * Review/workspace defaults (name, cycle defaults, KPI weights). Owned by HR.
+ * System admins can view but do not own review policy.
+ */
 export function canManageWorkspaceSettings(role: UserRole): boolean {
-  return role === 'admin' || role === 'hr';
+  return role === 'hr';
 }
 
-/** User accounts, role assignment and activation. Admin only. */
+/** System configuration: security, integrations, branding, retention. */
+export function canManageSystemSettings(role: UserRole): boolean {
+  return isSystemAdmin(role);
+}
+
+/** Privileged audit log visibility. System admins only. */
+export function canViewAuditLogs(role: UserRole): boolean {
+  return isSystemAdmin(role);
+}
+
+/**
+ * Private review scores/evaluation content. Restricted from IT/Super Admin by
+ * default; HR owns review content and employees/managers see only their scoped data.
+ */
+export function canViewReviewContent(role: UserRole): boolean {
+  return role === 'hr' || role === 'manager' || role === 'employee';
+}
+
+/** User accounts, role assignment, org hierarchy, activation. System admins. */
 export function canManageUsers(role: UserRole): boolean {
-  return role === 'admin';
+  return isSystemAdmin(role);
 }
 
-/** Restore sample / seed data. Admin only. */
+/** Restore sample / seed data. System admins only. */
 export function canSeedWorkspace(role: UserRole): boolean {
-  return role === 'admin';
+  return isSystemAdmin(role);
 }
 
 /**
@@ -64,9 +90,9 @@ export function canReviewLeave(role: UserRole): boolean {
   return role === 'admin';
 }
 
-/** Organization-wide attendance tracker. Admin only. */
+/** Organization-wide attendance tracker. System admins only. */
 export function canViewOrgAttendance(role: UserRole): boolean {
-  return role === 'admin';
+  return isSystemAdmin(role);
 }
 
 /** Department-scoped manager dashboard (headcount, performance, attendance). */

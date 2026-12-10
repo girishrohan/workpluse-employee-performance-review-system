@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { Activity, AlertCircle, ArrowRight, ArrowUpRight, CalendarDays, Check, CirclePlus, ClipboardCheck, Clock3, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
 import { useWorkspaceRole, useWorkspaceUserId } from "@/components/workspace-user";
 import { ManagerDashboard } from "@/components/manager-dashboard";
+import { ReviewHub } from "@/components/review-hub";
 
 type Employee = {
   id: string;
@@ -51,13 +52,14 @@ const EMPTY_EMPLOYEES: Employee[] = [];
 const EMPTY_CYCLES: Cycle[] = [];
 const EMPTY_ASSESSMENTS: Assessment[] = [];
 
-export type WorkspaceSection = "dashboard" | "employees" | "cycles" | "assessments";
+export type WorkspaceSection = "dashboard" | "employees" | "cycles" | "assessments" | "reviews";
 
 const pageContent: Record<WorkspaceSection, { eyebrow: string; title: string; description: string }> = {
   dashboard: { eyebrow: "YOUR WORKSPACE", title: "A clearer view of performance.", description: "Keep your people, review cycles, and conversations moving forward." },
   employees: { eyebrow: "PEOPLE DIRECTORY", title: "People make the progress.", description: "Manage your team roster and keep employee details up to date." },
   cycles: { eyebrow: "REVIEW CADENCE", title: "Make every review count.", description: "Plan review windows and bring a consistent rhythm to growth." },
   assessments: { eyebrow: "REVIEW RECORDS", title: "Turn feedback into forward motion.", description: "Capture thoughtful assessments and keep a clear record of progress." },
+  reviews: { eyebrow: "REVIEW GOVERNANCE", title: "Run fair, complete review cycles.", description: "Configure cycles, monitor completion, calibrate ratings, and manage approvals and outcomes." },
 };
 
 const employeePageContent: Record<WorkspaceSection, { eyebrow: string; title: string; description: string }> = {
@@ -65,6 +67,7 @@ const employeePageContent: Record<WorkspaceSection, { eyebrow: string; title: st
   employees: { eyebrow: "NOT AVAILABLE", title: "Your profile is private.", description: "Ask an administrator or HR partner if you need to update employee records." },
   cycles: { eyebrow: "REVIEW CADENCE", title: "Your review timeline.", description: "Follow the review windows that include you." },
   assessments: { eyebrow: "YOUR FEEDBACK", title: "Your review history.", description: "Reflect on the feedback and scores shared with you." },
+  reviews: { eyebrow: "MY REVIEW CYCLE", title: "Your review tasks and outcomes.", description: "Complete self/peer feedback, track progress, and acknowledge released reviews." },
 };
 
 const managerPageContent: Record<WorkspaceSection, { eyebrow: string; title: string; description: string }> = {
@@ -72,6 +75,7 @@ const managerPageContent: Record<WorkspaceSection, { eyebrow: string; title: str
   employees: { eyebrow: "TEAM DIRECTORY", title: "Your department roster.", description: "Review the people in the department you lead." },
   cycles: { eyebrow: "REVIEW CADENCE", title: "Your review timeline.", description: "Follow the review windows that shape your team's feedback." },
   assessments: { eyebrow: "TEAM REVIEWS", title: "Your department's feedback.", description: "See the reviews recorded for the people in your department." },
+  reviews: { eyebrow: "TEAM REVIEWS", title: "Guide your team through reviews.", description: "Complete manager reviews, track completion, and support fair calibration." },
 };
 
 // API fetcher. A 401/403 is a real authorization failure and must surface to
@@ -142,7 +146,7 @@ const DATE_FORMATTER = new Intl.DateTimeFormat("en", {
 });
 
 function formatDate(value: string | Date | null | undefined): string {
-  if (value === null || value === undefined) return "—";
+  if (value === null || value === undefined) return "Ã¢â‚¬â€";
 
   // Normalize to a Date object
   let date: Date;
@@ -150,7 +154,7 @@ function formatDate(value: string | Date | null | undefined): string {
     date = value;
   } else {
     const raw = String(value).trim();
-    if (!raw) return "—";
+    if (!raw) return "Ã¢â‚¬â€";
 
     // Handle date-only strings (YYYY-MM-DD) without UTC/local day-shift:
     // anchor them at noon UTC so they render as the intended calendar day.
@@ -162,7 +166,7 @@ function formatDate(value: string | Date | null | undefined): string {
     }
   }
 
-  if (Number.isNaN(date.getTime())) return "—";
+  if (Number.isNaN(date.getTime())) return "Ã¢â‚¬â€";
 
   return DATE_FORMATTER.format(date);
 }
@@ -368,22 +372,23 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
         </div>
       )}
       {error && <div className="data-error" role="alert"><strong>Your workspace couldn&apos;t load.</strong><span>Check your connection and try again.</span><button className="button button-outline button-sm" type="button" onClick={() => mutate()}>Retry</button></div>}
-      {isLoading && !data ? <div className="loading-panel" role="status">Loading your workspace…</div> : (
+      {isLoading && !data ? <div className="loading-panel" role="status">Loading your workspaceÃ¢â‚¬Â¦</div> : (
         <>
           {section === "dashboard" && (role === "manager" ? <ManagerDashboard /> : <Dashboard canManage={canManageData} employees={employees} cycles={cycles} assessments={assessments} averageScore={averageScore} employeeMap={employeeMap} cycleMap={cycleMap} />)}
           {section === "employees" && <>
             {canManageData && employeeEditor !== false && <EmployeeEditor employee={employeeEditor || undefined} onCancel={() => setEmployeeEditor(false)} onSubmit={saveEmployee} />}
             <section className="panel">
               <div className="panel-toolbar"><div><h2>Team directory</h2><p>{employees.length} {employees.length === 1 ? "person" : "people"} in your workspace</p></div><label className="search-field"><Search size={16} /><span className="sr-only">Search employees</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search people" /></label></div>
-              {filteredEmployees.length ? <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>DEPARTMENT</th><th>ROLE</th><th>STATUS</th><th>START DATE</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{filteredEmployees.map((employee) => <tr key={employee.id}><td data-label="Employee"><div className="person-cell"><span className="person-avatar">{initials(employee.full_name)}</span><span><strong>{employee.full_name}</strong><small>{employee.employee_code} · {employee.email}</small></span></div></td><td data-label="Department">{employee.department}</td><td data-label="Role">{employee.job_title}</td><td data-label="Status"><span className={`status-pill ${employee.status === "Active" ? "status-active" : employee.status === "On leave" ? "status-pending" : "status-muted"}`}><i />{employee.status}</span></td><td data-label="Start date">{formatDate(employee.hire_date)}</td><td data-label="Actions">{canManageData && <div className="row-actions"><button className="icon-button" type="button" aria-label={`Edit ${employee.full_name}`} onClick={() => setEmployeeEditor(employee)}><Pencil size={15} /></button><button className="icon-button icon-danger" type="button" aria-label={`Remove ${employee.full_name}`} onClick={() => requestRemoveEmployee(employee)}><Trash2 size={15} /></button></div>}</td></tr>)}</tbody></table></div> : <EmptyState title={query ? "No people match that search" : "Your directory starts here"} copy={query ? "Try another name, employee ID, or department." : "Add your first employee to bring your team into focus."} action={!query && canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setEmployeeEditor(null)}><Plus size={15} />Add employee</button> : undefined} />}
+              {filteredEmployees.length ? <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>DEPARTMENT</th><th>ROLE</th><th>STATUS</th><th>START DATE</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{filteredEmployees.map((employee) => <tr key={employee.id}><td data-label="Employee"><div className="person-cell"><span className="person-avatar">{initials(employee.full_name)}</span><span><strong>{employee.full_name}</strong><small>{employee.employee_code} Ã‚Â· {employee.email}</small></span></div></td><td data-label="Department">{employee.department}</td><td data-label="Role">{employee.job_title}</td><td data-label="Status"><span className={`status-pill ${employee.status === "Active" ? "status-active" : employee.status === "On leave" ? "status-pending" : "status-muted"}`}><i />{employee.status}</span></td><td data-label="Start date">{formatDate(employee.hire_date)}</td><td data-label="Actions">{canManageData && <div className="row-actions"><button className="icon-button" type="button" aria-label={`Edit ${employee.full_name}`} onClick={() => setEmployeeEditor(employee)}><Pencil size={15} /></button><button className="icon-button icon-danger" type="button" aria-label={`Remove ${employee.full_name}`} onClick={() => requestRemoveEmployee(employee)}><Trash2 size={15} /></button></div>}</td></tr>)}</tbody></table></div> : <EmptyState title={query ? "No people match that search" : "Your directory starts here"} copy={query ? "Try another name, employee ID, or department." : "Add your first employee to bring your team into focus."} action={!query && canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setEmployeeEditor(null)}><Plus size={15} />Add employee</button> : undefined} />}
             </section>
           </>}
           {section === "cycles" && <>
             {canManageData && cycleEditor && <CycleEditor onCancel={() => setCycleEditor(false)} onSubmit={saveCycle} />}
             <section className="panel"><div className="panel-toolbar"><div><h2>Review cadence</h2><p>{cycles.length} {cycles.length === 1 ? "cycle" : "cycles"} created</p></div><span className="panel-icon"><CalendarDays size={19} /></span></div>
-              {cycles.length ? <div className="cycle-list">{cycles.map((cycle) => <article key={cycle.id} className="cycle-row"><div className="cycle-icon"><CalendarDays size={18} /></div><div className="cycle-info"><h3>{cycle.name}</h3><p>{formatDate(cycle.starts_on)} — {formatDate(cycle.ends_on)}</p><small>{assessments.filter((assessment) => assessment.cycle_id === cycle.id).length} assessments</small></div>{canManageData ? <><select aria-label={`Change ${cycle.name} status`} className={`cycle-status-select cycle-${cycle.status.toLowerCase()}`} value={cycle.status} onChange={(event) => updateCycleStatus(cycle, event.target.value as Cycle["status"])}><option>Draft</option><option>Active</option><option>Completed</option></select><button className="icon-button icon-danger" type="button" aria-label={`Delete ${cycle.name}`} onClick={() => requestRemoveCycle(cycle)}><Trash2 size={16} /></button></> : <span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Draft" ? "status-pending" : "status-muted"}`}><i />{cycle.status}</span>}</article>)}</div> : <EmptyState title="Set a steady review rhythm" copy={canManageData ? "Create a review cycle to give feedback a clear timeline." : "Your cycles will appear here once your HR partner sets them up."} action={canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setCycleEditor(true)}><Plus size={15} />Create a cycle</button> : undefined} />}
+              {cycles.length ? <div className="cycle-list">{cycles.map((cycle) => <article key={cycle.id} className="cycle-row"><div className="cycle-icon"><CalendarDays size={18} /></div><div className="cycle-info"><h3>{cycle.name}</h3><p>{formatDate(cycle.starts_on)} Ã¢â‚¬â€ {formatDate(cycle.ends_on)}</p><small>{assessments.filter((assessment) => assessment.cycle_id === cycle.id).length} assessments</small></div>{canManageData ? <><select aria-label={`Change ${cycle.name} status`} className={`cycle-status-select cycle-${cycle.status.toLowerCase()}`} value={cycle.status} onChange={(event) => updateCycleStatus(cycle, event.target.value as Cycle["status"])}><option>Draft</option><option>Active</option><option>Completed</option></select><button className="icon-button icon-danger" type="button" aria-label={`Delete ${cycle.name}`} onClick={() => requestRemoveCycle(cycle)}><Trash2 size={16} /></button></> : <span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Draft" ? "status-pending" : "status-muted"}`}><i />{cycle.status}</span>}</article>)}</div> : <EmptyState title="Set a steady review rhythm" copy={canManageData ? "Create a review cycle to give feedback a clear timeline." : "Your cycles will appear here once your HR partner sets them up."} action={canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setCycleEditor(true)}><Plus size={15} />Create a cycle</button> : undefined} />}
             </section>
           </>}
+          {section === "reviews" && <ReviewHub cycles={cycles} employees={employees} />}
           {section === "assessments" && <>
             {canManageData && assessmentEditor && <AssessmentEditor employees={employees} cycles={cycles.filter((cycle) => cycle.status !== "Completed")} onCancel={() => setAssessmentEditor(false)} onSubmit={saveAssessment} />}
             <section className="panel"><div className="panel-toolbar"><div><h2>Assessment history</h2><p>{assessments.length} {assessments.length === 1 ? "review" : "reviews"} recorded</p></div><span className="panel-icon"><ClipboardCheck size={19} /></span></div>
@@ -449,16 +454,16 @@ function Dashboard({ canManage, employees, cycles, assessments, averageScore, em
           icon={<Users size={18} />}
           accent="teal"
         />
-        <MetricCard label="Average performance" value={averageScore === null ? "—" : `${averageScore}`} foot={averageScore === null ? "No reviews recorded yet" : `${assessments.length} reviews inform this score`} icon={<Activity size={18} />} accent="navy" score={averageScore} />
+        <MetricCard label="Average performance" value={averageScore === null ? "Ã¢â‚¬â€" : `${averageScore}`} foot={averageScore === null ? "No reviews recorded yet" : `${assessments.length} reviews inform this score`} icon={<Activity size={18} />} accent="navy" score={averageScore} />
         <MetricCard label="Open review cycles" value={String(activeCycles)} foot={cycles.length ? `${cycles.length} cycles set up` : "No cycles yet"} icon={<CalendarDays size={18} />} accent="amber" />
         <MetricCard label={canManage ? "Reviews to complete" : "Reviews recorded"} value={String(canManage ? pendingCount : assessments.length)} foot={canManage ? (pendingCount ? "Based on active team members" : "You're all caught up") : "Your feedback history"} icon={<ClipboardCheck size={18} />} accent="plum" />
       </section>
       <div className="dashboard-grid">
         <section className="panel dashboard-panel"><div className="panel-toolbar"><div><h2>Review cycles</h2><p>{canManage ? "Your team's review cadence" : "The cycles that include you"}</p></div><Link className="text-link" href="/cycles">All cycles <ArrowRight size={15} /></Link></div>
-          {cycles.length ? <div className="cycle-list cycle-list-compact">{cycles.slice(0, 4).map((cycle) => <div className="cycle-row" key={cycle.id}><div className="cycle-icon"><CalendarDays size={17} /></div><div className="cycle-info"><h3>{cycle.name}</h3><p>{formatDate(cycle.starts_on)} — {formatDate(cycle.ends_on)}</p></div><span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Draft" ? "status-pending" : "status-muted"}`}><i />{cycle.status}</span></div>)}</div> : <EmptyState title="No review cycles yet" copy={canManage ? "Create a review window to get started." : "Your HR partner will add review cycles here."} action={canManage ? <Link href="/cycles" className="text-link">Create a cycle <ArrowRight size={15} /></Link> : undefined} />}
+          {cycles.length ? <div className="cycle-list cycle-list-compact">{cycles.slice(0, 4).map((cycle) => <div className="cycle-row" key={cycle.id}><div className="cycle-icon"><CalendarDays size={17} /></div><div className="cycle-info"><h3>{cycle.name}</h3><p>{formatDate(cycle.starts_on)} Ã¢â‚¬â€ {formatDate(cycle.ends_on)}</p></div><span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Draft" ? "status-pending" : "status-muted"}`}><i />{cycle.status}</span></div>)}</div> : <EmptyState title="No review cycles yet" copy={canManage ? "Create a review window to get started." : "Your HR partner will add review cycles here."} action={canManage ? <Link href="/cycles" className="text-link">Create a cycle <ArrowRight size={15} /></Link> : undefined} />}
         </section>
         <section className="panel dashboard-panel"><div className="panel-toolbar"><div><h2>Latest feedback</h2><p>{canManage ? "Recent employee assessments" : "Your recent assessments"}</p></div><Link className="text-link" href="/assessments">View history <ArrowRight size={15} /></Link></div>
-          {assessments.length ? <div className="feedback-list">{assessments.slice(0, 4).map((assessment) => { const employee = employeeMap.get(assessment.employee_id); return <div className="feedback-item" key={assessment.id}><span className="person-avatar">{initials(employee?.full_name ?? "Unknown")}</span><div className="feedback-copy"><strong>{employee?.full_name ?? "Employee removed"}</strong><span>{cycleMap.get(assessment.cycle_id)?.name ?? "Review cycle"} · {formatDate(assessment.created_at)}</span></div><span className={`score-chip ${scoreTone(Number(assessment.overall_score))}`}>{Number(assessment.overall_score).toFixed(0)}</span></div>; })}</div> : <EmptyState title="No feedback yet" copy={canManage ? "Assessments you record will show up here." : "Your reviews will appear here when they're ready."} action={canManage ? <Link href="/assessments" className="text-link">Write a review <ArrowRight size={15} /></Link> : undefined} />}
+          {assessments.length ? <div className="feedback-list">{assessments.slice(0, 4).map((assessment) => { const employee = employeeMap.get(assessment.employee_id); return <div className="feedback-item" key={assessment.id}><span className="person-avatar">{initials(employee?.full_name ?? "Unknown")}</span><div className="feedback-copy"><strong>{employee?.full_name ?? "Employee removed"}</strong><span>{cycleMap.get(assessment.cycle_id)?.name ?? "Review cycle"} Ã‚Â· {formatDate(assessment.created_at)}</span></div><span className={`score-chip ${scoreTone(Number(assessment.overall_score))}`}>{Number(assessment.overall_score).toFixed(0)}</span></div>; })}</div> : <EmptyState title="No feedback yet" copy={canManage ? "Assessments you record will show up here." : "Your reviews will appear here when they're ready."} action={canManage ? <Link href="/assessments" className="text-link">Write a review <ArrowRight size={15} /></Link> : undefined} />}
         </section>
       </div>
       {canManage && (
@@ -481,7 +486,7 @@ function EmployeeEditor({ employee, onCancel, onSubmit }: { employee?: Employee;
 }
 
 function CycleEditor({ onCancel, onSubmit }: { onCancel: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
-  return <section className="panel editor-panel"><div className="panel-toolbar"><div><p className="eyebrow">REVIEW CADENCE</p><h2>Create a review cycle</h2><p>Set the dates and status for this round of feedback.</p></div><button className="icon-button" type="button" aria-label="Close form" onClick={onCancel}><X size={18} /></button></div><form className="data-form" onSubmit={onSubmit}><label className="field field-wide"><span>Cycle name</span><input name="name" maxLength={120} required placeholder="FY2026 · Mid-year review" /></label><label className="field"><span>Starts on</span><input name="starts_on" type="date" required /></label><label className="field"><span>Ends on</span><input name="ends_on" type="date" required /></label><label className="field"><span>Initial status</span><select name="status" defaultValue="Draft"><option>Draft</option><option>Active</option></select></label><div className="form-actions"><button className="button button-outline" type="button" onClick={onCancel}>Cancel</button><button className="button button-primary" type="submit">Create cycle<ArrowRight size={16} /></button></div></form></section>;
+  return <section className="panel editor-panel"><div className="panel-toolbar"><div><p className="eyebrow">REVIEW CADENCE</p><h2>Create a review cycle</h2><p>Set the dates and status for this round of feedback.</p></div><button className="icon-button" type="button" aria-label="Close form" onClick={onCancel}><X size={18} /></button></div><form className="data-form" onSubmit={onSubmit}><label className="field field-wide"><span>Cycle name</span><input name="name" maxLength={120} required placeholder="FY2026 Ã‚Â· Mid-year review" /></label><label className="field"><span>Starts on</span><input name="starts_on" type="date" required /></label><label className="field"><span>Ends on</span><input name="ends_on" type="date" required /></label><label className="field"><span>Initial status</span><select name="status" defaultValue="Draft"><option>Draft</option><option>Active</option></select></label><div className="form-actions"><button className="button button-outline" type="button" onClick={onCancel}>Cancel</button><button className="button button-primary" type="submit">Create cycle<ArrowRight size={16} /></button></div></form></section>;
 }
 
 function AssessmentEditor({ employees, cycles, onCancel, onSubmit }: { employees: Employee[]; cycles: Cycle[]; onCancel: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
@@ -505,7 +510,7 @@ function AssessmentEditor({ employees, cycles, onCancel, onSubmit }: { employees
               <option value="" disabled>Select an employee</option>
               {employees.filter((employee) => employee.status === "Active").map((employee) => (
                 <option key={employee.id} value={employee.id}>
-                  {employee.full_name} · {employee.employee_code}
+                  {employee.full_name} Ã‚Â· {employee.employee_code}
                 </option>
               ))}
             </select>
@@ -524,7 +529,7 @@ function AssessmentEditor({ employees, cycles, onCancel, onSubmit }: { employees
             <input name="reviewer" maxLength={120} required placeholder="Your name" />
           </label>
           <label className="field">
-            <span>Overall score (0–100)</span>
+            <span>Overall score (0Ã¢â‚¬â€œ100)</span>
             <input name="overall_score" type="number" min="0" max="100" step="0.1" required placeholder="78" />
           </label>
           <label className="field field-wide">
@@ -551,3 +556,5 @@ function AssessmentEditor({ employees, cycles, onCancel, onSubmit }: { employees
     </section>
   );
 }
+
+
