@@ -430,6 +430,15 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
   } catch (attendanceMigErr) {
     console.error('[Database] Attendance schema migration failed:', attendanceMigErr);
   }
+
+  // 9. Department task assignments. Same repair-on-demand pattern: the tasks
+  // API also calls ensureTasksTable so a fresh Turso database is usable on
+  // the first request even if startup migration was interrupted.
+  try {
+    await ensureTasksTable(db);
+  } catch (tasksMigErr) {
+    console.error('[Database] Tasks schema migration failed:', tasksMigErr);
+  }
 }
 
 /**
@@ -538,9 +547,65 @@ export async function ensureAttendanceTables(db: Database): Promise<void> {
   }
 }
 
+/**
+ * Create (or repair) the table the department tasks module depends on.
+ *
+ * Safe to call repeatedly (`IF NOT EXISTS` + column repair). Called from
+ * startup migration and again from the tasks API so a fresh deployment or a
+ * partially migrated Turso database never turns task operations into a 500.
+ */
+export async function ensureTasksTable(db: Database): Promise<void> {
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS tasks (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      description TEXT,
+      department TEXT NOT NULL,
+      assigned_to_user_id TEXT NOT NULL,
+      assigned_by_manager_id TEXT NOT NULL,
+      due_date TEXT NOT NULL,
+      priority TEXT NOT NULL DEFAULT 'medium' CHECK (priority IN ('low', 'medium', 'high')),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'in_progress', 'completed', 'cancelled')),
+      employee_note TEXT,
+      completed_at TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await ensureColumns(db, 'tasks', {
+    title: 'TEXT',
+    description: 'TEXT',
+    department: 'TEXT',
+    assigned_to_user_id: 'TEXT',
+    assigned_by_manager_id: 'TEXT',
+    due_date: 'TEXT',
+    priority: "TEXT DEFAULT 'medium'",
+    status: "TEXT DEFAULT 'pending'",
+    employee_note: 'TEXT',
+    completed_at: 'TEXT',
+    created_at: 'TEXT',
+    updated_at: 'TEXT',
+  });
+
+  const indexStatements = [
+    'CREATE INDEX IF NOT EXISTS idx_tasks_assigned_to ON tasks(assigned_to_user_id)',
+    'CREATE INDEX IF NOT EXISTS idx_tasks_assigned_by ON tasks(assigned_by_manager_id)',
+    'CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)',
+    'CREATE INDEX IF NOT EXISTS idx_tasks_due_date ON tasks(due_date)',
+  ];
+  for (const statement of indexStatements) {
+    try {
+      await db.run(statement);
+    } catch (indexErr) {
+      console.error('[Database] Tasks index notice:', indexErr);
+    }
+  }
+}
+
 async function ensureColumns(
   db: Database,
-  table: 'attendance' | 'leave_requests',
+  table: 'attendance' | 'leave_requests' | 'tasks',
   columns: Record<string, string>
 ): Promise<void> {
   try {

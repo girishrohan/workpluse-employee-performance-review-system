@@ -75,6 +75,21 @@ export function canViewManagerDashboard(role: UserRole): boolean {
 }
 
 /**
+ * Department task assignment is a manager-only capability. Administrators and
+ * HR partners are deliberately excluded from this module: they keep their own
+ * org-wide tooling, while task assignment stays with the person who leads the
+ * team day to day.
+ */
+export function canAssignDepartmentTasks(role: UserRole): boolean {
+  return role === 'manager';
+}
+
+/** The Tasks module is visible to department managers and employees only. */
+export function canViewTasksModule(role: UserRole): boolean {
+  return role === 'manager' || role === 'employee';
+}
+
+/**
  * Route access used by the optimistic proxy check. The authoritative checks
  * still live in the DAL (pages) and route handlers.
  */
@@ -84,6 +99,7 @@ export const PROTECTED_ROUTES: ReadonlyArray<{ prefix: string; roles: readonly U
   { prefix: '/cycles', roles: ROLES },
   { prefix: '/assessments', roles: ROLES },
   { prefix: '/attendance', roles: ROLES },
+  { prefix: '/tasks', roles: ['manager', 'employee'] },
   { prefix: '/settings', roles: ROLES },
   { prefix: '/profile', roles: ROLES },
 ];

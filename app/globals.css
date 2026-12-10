@@ -172,6 +172,45 @@ button { color: inherit; }
 .manager-pending-list small { overflow: hidden; color: #8a99a5; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .manager-empty { min-height: 160px; }
 .manager-roster-panel { margin-top: 16px; }
+/* Department tasks (manager <-> employee workflow) */
+.loading-panel { display: grid; min-height: 220px; place-items: center; color: #8796a1; font-size: 11px; }
+.tasks-hero { margin-bottom: 4px; }
+.tasks-hero p { max-width: 520px; margin: 4px 0 0; color: #8796a1; font-size: 10px; line-height: 1.6; }
+.tasks-toolbar-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.tasks-filter { display: flex; flex-direction: column; gap: 4px; }
+.tasks-filter span { color: #7d8d99; font-size: 9px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; }
+.tasks-filter select, .tasks-filter input { min-height: 34px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--navy); font-size: 11px; }
+.tasks-assignee-hint { margin: 8px 0 0; color: #8796a1; font-size: 10px; line-height: 1.6; }
+.priority-chip { display: inline-flex; align-items: center; padding: 4px 8px; border-radius: 20px; font-size: 9px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; }
+.priority-high { background: var(--rose-pale); color: var(--rose); }
+.priority-medium { background: #fdf3e2; color: #a4700f; }
+.priority-low { background: #eef2f5; color: #5f7281; }
+.due-cell { display: flex; flex-direction: column; gap: 4px; }
+.due-cell > span:first-child { color: #62758a; font-size: 10px; }
+.due-badge { display: inline-flex; width: fit-content; align-items: center; padding: 3px 7px; border-radius: 6px; font-size: 9px; font-weight: 700; }
+.due-badge-ok { background: #eef4f2; color: #33705f; }
+.due-badge-soon { background: #fdf3e2; color: #a4700f; }
+.due-badge-overdue { background: var(--rose-pale); color: var(--rose); }
+.task-title-cell { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.task-title-cell strong { color: var(--navy); font-size: 11px; }
+.task-title-cell small { overflow: hidden; color: #8a99a5; font-size: 9px; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.task-note { margin: 6px 0 0; color: #62758a; font-size: 10px; line-height: 1.55; }
+.task-card-list { display: flex; flex-direction: column; gap: 12px; }
+.task-card { padding: 14px 16px; border: 1px solid #edf1f3; border-radius: 12px; background: #fff; }
+.task-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.task-card-head .status-pill { flex-shrink: 0; }
+.task-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.task-card-meta .due-cell { flex-direction: row; align-items: center; gap: 7px; }
+.task-manager { color: #8796a1; font-size: 10px; }
+.task-note-field { margin-top: 10px; }
+.task-note-field input { min-height: 36px; }
+.task-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.modal-panel { width: min(560px, 100%); max-height: calc(100vh - 60px); overflow-y: auto; }
+.modal-panel-sm { width: min(420px, 100%); }
+.tasks-toast { position: fixed; z-index: 95; right: 20px; bottom: 20px; display: flex; max-width: min(420px, calc(100vw - 40px)); align-items: center; gap: 9px; padding: 11px 14px; border-radius: 10px; font-size: 11px; font-weight: 600; box-shadow: 0 12px 30px rgba(8,24,38,.18); }
+.tasks-toast-success { background: #0f766e; color: #fff; }
+.tasks-toast-error { background: #b91c1c; color: #fff; }
+
 .confirm-backdrop { position: fixed; z-index: 90; inset: 0; display: grid; place-items: center; padding: 20px; background: rgba(8,24,38,.45); }
 .confirm-dialog { width: min(100%, 420px); padding: 24px; border: 1px solid var(--line); border-radius: 14px; background: white; box-shadow: 0 20px 60px rgba(16,42,67,.22); }
 .confirm-dialog h2 { margin: 0 0 8px; color: var(--navy); font-family: var(--font-manrope), sans-serif; font-size: 18px; font-weight: 750; letter-spacing: -.4px; }

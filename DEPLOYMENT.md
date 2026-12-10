@@ -177,12 +177,18 @@ Authorization is enforced in three layers:
 | ---- | ----- | -------------- |
 | Admin | `/dashboard`, `/cycles`, `/assessments`, `/profile`, `/settings` | Full workspace; users/roles/activation; settings; restore sample data |
 | HR | `/dashboard`, `/employees`, `/cycles`, `/assessments`, `/profile`, `/settings` | Manage employees, cycles, assessments, feedback and workspace settings; **no** user/role or seed APIs |
-| Employee | `/dashboard`, `/cycles`, `/assessments`, `/profile` | Read own linked employee record, own review cycles and own assessments/feedback; no people directory, settings, user management or mutations |
+| Manager | `/dashboard`, `/employees`, `/tasks`, `/cycles`, `/assessments`, `/profile`, `/settings` | Department-scoped directory, manager summary and department task assignment (manager ↔ employee only) |
+| Employee | `/dashboard`, `/tasks`, `/cycles`, `/assessments`, `/profile` | Read own linked employee record, own review cycles and own assessments/feedback; view and update tasks assigned to them; no people directory, settings, user management or mutations |
 
 Direct URL access is blocked: `/employees` and `/settings` redirect non-HR /
 non-admin users, and the corresponding APIs return `403`. Employees who open
 `/settings` are sent to `/profile`, where they can update their name and
 password through `/api/auth/profile` and `/api/auth/password`.
+
+Department tasks are deliberately limited to `manager` and `employee`: admin
+and HR are redirected away from `/tasks` and receive `403` from every
+`/api/tasks*` route. See [`docs/TASKS_MODULE.md`](docs/TASKS_MODULE.md) for the
+task schema, email behavior and API.
 
 Employee scoping comes from `users.employee_code` plus
 `employees.manager_employee_id`. Admin/HR are workspace-wide; employees see

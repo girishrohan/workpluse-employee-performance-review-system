@@ -1,0 +1,87 @@
+export const TASK_STATUSES = ['pending', 'in_progress', 'completed', 'cancelled'] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export const TASK_PRIORITIES = ['low', 'medium', 'high'] as const;
+export type TaskPriority = (typeof TASK_PRIORITIES)[number];
+
+export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  pending: 'Pending',
+  in_progress: 'In Progress',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+};
+
+export const TASK_PRIORITY_LABELS: Record<TaskPriority, string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+};
+
+export interface TaskRecord {
+  id: string;
+  title: string;
+  description: string | null;
+  department: string;
+  assignedToUserId: string;
+  assignedToName: string;
+  assignedToEmail: string;
+  assignedToCode: string | null;
+  assignedByManagerId: string;
+  assignedByName: string;
+  dueDate: string;
+  priority: TaskPriority;
+  status: TaskStatus;
+  employeeNote: string | null;
+  completedAt: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  /** Server-computed against the office "today", so every client agrees. */
+  overdue: boolean;
+}
+
+export interface TasksPayload {
+  role: 'manager' | 'employee';
+  department: string | null;
+  /** Office-timezone date (YYYY-MM-DD) used for the overdue flags. */
+  today: string;
+  tasks: TaskRecord[];
+}
+
+export interface TaskAssignee {
+  id: string;
+  fullName: string;
+  email: string;
+  employeeCode: string | null;
+  jobTitle: string;
+}
+
+export interface TaskAssigneesPayload {
+  /** Null when the manager has no linked employee record / department. */
+  department: string | null;
+  assignees: TaskAssignee[];
+}
+
+export interface CreateTaskInput {
+  title: string;
+  description?: string | null;
+  assignedToUserId: string;
+  dueDate: string;
+  priority?: TaskPriority;
+}
+
+export interface UpdateTaskInput {
+  /** Employee fields. */
+  status?: TaskStatus;
+  employeeNote?: string | null;
+  /** Manager fields. */
+  title?: string;
+  description?: string | null;
+  dueDate?: string;
+  priority?: TaskPriority;
+}
+
+export interface TaskFilters {
+  status?: TaskStatus;
+  dueBefore?: string;
+  dueAfter?: string;
+}

@@ -1,0 +1,747 @@
+"use client";
+
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import useSWR from "swr";
+import {
+  CalendarClock,
+  CheckCircle2,
+  CircleAlert,
+  ClipboardList,
+  ListChecks,
+  Loader2,
+  Pencil,
+  PlayCircle,
+  Plus,
+  RefreshCw,
+  Timer,
+  Trash2,
+  Undo2,
+  X,
+} from "lucide-react";
+import {
+  TASK_PRIORITIES,
+  TASK_PRIORITY_LABELS,
+  TASK_STATUS_LABELS,
+  type TaskAssigneesPayload,
+  type TaskPriority,
+  type TaskRecord,
+  type TasksPayload,
+  type TaskStatus,
+} from "@/lib/tasks/types";
+
+type Toast = { tone: "success" | "error"; text: string } | null;
+type Role = "manager" | "employee";
+
+const STATUS_OPTIONS: Array<{ value: "" | TaskStatus; label: string }> = [
+  { value: "", label: "All active" },
+  { value: "pending", label: "Pending" },
+  { value: "in_progress", label: "In progress" },
+  { value: "completed", label: "Completed" },
+  { value: "cancelled", label: "Cancelled" },
+];
+
+async function loadJson<T>(url: string): Promise<T> {
+  const response = await fetch(url, { cache: "no-store" });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.error || "Something went wrong loading tasks.");
+  }
+  return payload as T;
+}
+
+function daysUntil(from: string, to: string): number {
+  const parse = (value: string) =>
+    Date.UTC(Number(value.slice(0, 4)), Number(value.slice(5, 7)) - 1, Number(value.slice(8, 10)));
+  const a = parse(from);
+  const b = parse(to);
+  return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / 86_400_000) : 0;
+}
+
+function formatDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  const raw = String(value).trim();
+  if (!/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw;
+  return new Intl.DateTimeFormat("en", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${raw.slice(0, 10)}T12:00:00Z`));
+}
+
+function statusTone(status: TaskStatus): string {
+  if (status === "completed") return "status-active";
+  if (status === "in_progress") return "status-pending";
+  if (status === "cancelled") return "status-muted";
+  return "status-leave";
+}
+
+function priorityTone(priority: TaskPriority): string {
+  if (priority === "high") return "priority-high";
+  if (priority === "medium") return "priority-medium";
+  return "priority-low";
+}
+
+function dueBadge(task: TaskRecord, today: string): { text: string; className: string } {
+  const diff = daysUntil(today, task.dueDate);
+  if (task.overdue) return { text: `Overdue by ${Math.abs(diff)}d`, className: "due-badge-overdue" };
+  if (diff === 0) return { text: "Due today", className: "due-badge-soon" };
+  if (diff === 1) return { text: "Due tomorrow", className: "due-badge-soon" };
+  if (diff <= 3) return { text: `Due in ${diff}d`, className: "due-badge-soon" };
+  return { text: `Due in ${diff}d`, className: "due-badge-ok" };
+}
+
+function TaskMetric({
+  label,
+  value,
+  foot,
+  icon,
+  accent,
+}: {
+  label: string;
+  value: string;
+  foot: string;
+  icon: React.ReactNode;
+  accent: string;
+}) {
+  return (
+    <article className={`metric-card metric-${accent}`}>
+      <div className="metric-top">
+        <span>{label}</span>
+        <span className="metric-icon">{icon}</span>
+      </div>
+      <div className="metric-value-row">
+        <strong>{value}</strong>
+      </div>
+      <p>{foot}</p>
+    </article>
+  );
+}
+
+function summarize(tasks: TaskRecord[], today: string) {
+  const active = tasks.filter((task) => task.status !== "cancelled");
+  return {
+    total: active.length,
+    inProgress: active.filter((task) => task.status === "in_progress").length,
+    completed: active.filter((task) => task.status === "completed").length,
+    overdue: active.filter((task) => task.overdue).length,
+    today,
+  };
+}
+
+export function TasksView({ role, fullName }: { role: Role; fullName: string }) {
+  const [statusFilter, setStatusFilter] = useState<"" | TaskStatus>("");
+  const [dueBefore, setDueBefore] = useState("");
+  const [toast, setToast] = useState<Toast>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const key = useMemo(() => {
+    const params = new URLSearchParams();
+    if (statusFilter) params.set("status", statusFilter);
+    if (dueBefore) params.set("due_before", dueBefore);
+    const query = params.toString();
+    return query ? `/api/tasks?${query}` : "/api/tasks";
+  }, [statusFilter, dueBefore]);
+
+  const { data, error, isLoading, mutate } = useSWR<TasksPayload>(key, loadJson, {
+    keepPreviousData: true,
+    revalidateOnFocus: false,
+  });
+
+  if (error && !data) {
+    return (
+      <div className="data-error" role="alert">
+        <strong>Your tasks couldn&apos;t load.</strong>
+        <span>{error instanceof Error ? error.message : "Check your connection and try again."}</span>
+        <button className="button button-outline button-sm" type="button" onClick={() => mutate()}>
+          <RefreshCw size={14} /> Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (isLoading && !data) {
+    return <div className="loading-panel" role="status">Loading your tasks…</div>;
+  }
+
+  return (
+    <>
+      <section className="panel tasks-hero">
+        <div className="panel-toolbar">
+          <div>
+            <p className="eyebrow">{role === "manager" ? "DEPARTMENT TASKS" : "MY TASKS"}</p>
+            <h2>
+              {role === "manager"
+                ? data?.department
+                  ? `Assign work across ${data.department}.`
+                  : "Assign work to your department."
+                : "Stay on top of what your manager assigned."}
+            </h2>
+            <p>
+              {role === "manager"
+                ? "Create tasks, track progress, and get an email when an employee updates a task."
+                : "Update your progress and add completion notes — your manager gets an email each time."}
+            </p>
+          </div>
+          <span className="panel-icon"><ListChecks size={19} /></span>
+        </div>
+      </section>
+
+      {role === "manager" ? (
+        <ManagerTasks
+          data={data}
+          fullName={fullName}
+          statusFilter={statusFilter}
+          dueBefore={dueBefore}
+          onStatusFilter={setStatusFilter}
+          onDueBefore={setDueBefore}
+          onToast={setToast}
+          onRefresh={() => mutate()}
+        />
+      ) : (
+        <EmployeeTasks data={data} onToast={setToast} onRefresh={() => mutate()} />
+      )}
+
+      {toast && (
+        <div className={`tasks-toast ${toast.tone === "success" ? "tasks-toast-success" : "tasks-toast-error"}`} role="status">
+          {toast.tone === "success" ? <CheckCircle2 size={15} /> : <CircleAlert size={15} />}
+          <span>{toast.text}</span>
+        </div>
+      )}
+    </>
+  );
+}
+
+function ManagerTasks({
+  data,
+  fullName,
+  statusFilter,
+  dueBefore,
+  onStatusFilter,
+  onDueBefore,
+  onToast,
+  onRefresh,
+}: {
+  data?: TasksPayload;
+  fullName: string;
+  statusFilter: "" | TaskStatus;
+  dueBefore: string;
+  onStatusFilter: (value: "" | TaskStatus) => void;
+  onDueBefore: (value: string) => void;
+  onToast: (toast: Toast) => void;
+  onRefresh: () => void;
+}) {
+  const tasks = data?.tasks ?? [];
+  const summary = summarize(tasks, data?.today ?? "");
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editing, setEditing] = useState<TaskRecord | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<TaskRecord | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const {
+    data: assigneeData,
+    error: assigneeError,
+    isLoading: assigneesLoading,
+  } = useSWR<TaskAssigneesPayload>(editorOpen ? "/api/tasks/assignees" : null, loadJson);
+
+  async function submitTask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+
+    const form = new FormData(event.currentTarget as HTMLFormElement);
+    const payload = editing
+      ? {
+          title: form.get("title"),
+          description: form.get("description"),
+          due_date: form.get("due_date"),
+          priority: form.get("priority"),
+        }
+      : {
+          title: form.get("title"),
+          description: form.get("description"),
+          due_date: form.get("due_date"),
+          priority: form.get("priority"),
+          assigned_to_user_id: form.get("assigned_to_user_id"),
+        };
+
+    try {
+      const response = await fetch(editing ? `/api/tasks/${editing.id}` : "/api/tasks", {
+        method: editing ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        onToast({ tone: "error", text: body.error || "We couldn't save this task." });
+        return;
+      }
+      onToast({
+        tone: "success",
+        text: editing ? "Task updated." : "Task assigned — an email is on its way to the employee.",
+      });
+      setEditorOpen(false);
+      setEditing(null);
+      onRefresh();
+    } catch {
+      onToast({ tone: "error", text: "Network error — please try again." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeTask(task: TaskRecord) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const response = await fetch(`/api/tasks/${task.id}`, { method: "DELETE" });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        onToast({ tone: "error", text: body.error || "We couldn't remove this task." });
+        return;
+      }
+      onToast({ tone: "success", text: `Removed "${task.title}".` });
+      setConfirmDelete(null);
+      onRefresh();
+    } catch {
+      onToast({ tone: "error", text: "Network error — please try again." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <section className="metric-grid" aria-label="Task metrics">
+        <TaskMetric
+          label="Active tasks"
+          value={String(summary.total)}
+          foot={`${summary.inProgress} in progress · ${summary.total - summary.inProgress - summary.completed} pending`}
+          icon={<ClipboardList size={18} />}
+          accent="teal"
+        />
+        <TaskMetric
+          label="In progress"
+          value={String(summary.inProgress)}
+          foot="Being worked on right now"
+          icon={<Timer size={18} />}
+          accent="amber"
+        />
+        <TaskMetric
+          label="Completed"
+          value={String(summary.completed)}
+          foot="Finished by your team"
+          icon={<CheckCircle2 size={18} />}
+          accent="navy"
+        />
+        <TaskMetric
+          label="Overdue"
+          value={String(summary.overdue)}
+          foot={summary.overdue ? "Past due date, still open" : "Everything is on schedule"}
+          icon={<CalendarClock size={18} />}
+          accent={summary.overdue ? "rose" : "plum"}
+        />
+      </section>
+
+      <section className="panel">
+        <div className="panel-toolbar">
+          <div>
+            <h2>Assigned tasks</h2>
+            <p>{data?.department ? `${data.department} · assigned by ${fullName}` : "Tasks you assigned"}</p>
+          </div>
+          <div className="tasks-toolbar-actions">
+            <label className="tasks-filter">
+              <span>Status</span>
+              <select value={statusFilter} onChange={(event) => onStatusFilter(event.target.value as "" | TaskStatus)}>
+                {STATUS_OPTIONS.map((option) => (
+                  <option key={option.label} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="tasks-filter">
+              <span>Due by</span>
+              <input type="date" value={dueBefore} onChange={(event) => onDueBefore(event.target.value)} />
+            </label>
+            <button className="button button-primary" type="button" onClick={() => { setEditing(null); setEditorOpen(true); }}>
+              <Plus size={16} aria-hidden="true" /> Assign task
+            </button>
+          </div>
+        </div>
+
+        {tasks.length ? (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>TASK</th>
+                  <th>ASSIGNEE</th>
+                  <th>PRIORITY</th>
+                  <th>DUE</th>
+                  <th>STATUS</th>
+                  <th><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {tasks.map((task) => {
+                  const badge = dueBadge(task, data?.today ?? task.dueDate);
+                  return (
+                    <tr key={task.id}>
+                      <td data-label="Task">
+                        <div className="task-title-cell">
+                          <strong>{task.title}</strong>
+                          {task.description && <small>{task.description}</small>}
+                          {task.employeeNote && <small className="task-note">Note: {task.employeeNote}</small>}
+                        </div>
+                      </td>
+                      <td data-label="Assignee">
+                        <div className="person-cell">
+                          <span className="person-avatar">{initials(task.assignedToName)}</span>
+                          <span>
+                            <strong>{task.assignedToName}</strong>
+                            <small>{task.assignedToCode ?? task.assignedToEmail}</small>
+                          </span>
+                        </div>
+                      </td>
+                      <td data-label="Priority">
+                        <span className={`priority-chip ${priorityTone(task.priority)}`}>
+                          {TASK_PRIORITY_LABELS[task.priority]}
+                        </span>
+                      </td>
+                      <td data-label="Due">
+                        <div className="due-cell">
+                          <span>{formatDate(task.dueDate)}</span>
+                          <span className={`due-badge ${badge.className}`}>{badge.text}</span>
+                        </div>
+                      </td>
+                      <td data-label="Status">
+                        <span className={`status-pill ${statusTone(task.status)}`}><i />{TASK_STATUS_LABELS[task.status]}</span>
+                      </td>
+                      <td data-label="Actions">
+                        <div className="row-actions">
+                          <button
+                            className="icon-button"
+                            type="button"
+                            aria-label={`Edit ${task.title}`}
+                            onClick={() => { setEditing(task); setEditorOpen(true); }}
+                          >
+                            <Pencil size={15} />
+                          </button>
+                          <button
+                            className="icon-button icon-danger"
+                            type="button"
+                            aria-label={`Remove ${task.title}`}
+                            onClick={() => setConfirmDelete(task)}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="empty-state">
+            <span className="empty-state-icon"><ClipboardList size={19} /></span>
+            <h3>No tasks yet</h3>
+            <p>Assign the first task to one of your department employees.</p>
+          </div>
+        )}
+      </section>
+
+      {editorOpen && (
+        <div className="confirm-backdrop">
+          <section className="panel modal-panel">
+            <div className="panel-toolbar">
+              <div>
+                <p className="eyebrow">{editing ? "EDIT TASK" : "ASSIGN TASK"}</p>
+                <h2>{editing ? "Update task" : "New department task"}</h2>
+                <p>{assigneeData?.department ? `Department: ${assigneeData.department}` : "Pick an employee from your department."}</p>
+              </div>
+              <button className="icon-button" type="button" aria-label="Close form" onClick={() => { setEditorOpen(false); setEditing(null); }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            {assigneeError ? (
+              <div className="data-error" role="alert">
+                <strong>Couldn&apos;t load your department employees.</strong>
+                <span>{assigneeError instanceof Error ? assigneeError.message : "Try again."}</span>
+              </div>
+            ) : (
+              <form className="data-form" onSubmit={submitTask}>
+                {!editing && (
+                  <label className="field field-wide">
+                    <span>Employee</span>
+                    <select name="assigned_to_user_id" required defaultValue="">
+                      <option value="" disabled>
+                        {assigneesLoading ? "Loading employees…" : "Select an employee"}
+                      </option>
+                      {(assigneeData?.assignees ?? []).map((assignee) => (
+                        <option key={assignee.id} value={assignee.id}>
+                          {assignee.fullName} · {assignee.jobTitle}
+                          {assignee.employeeCode ? ` (${assignee.employeeCode})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {(assigneeData?.assignees.length === 0 && !assigneesLoading) && (
+                  <p className="tasks-assignee-hint">
+                    No employee accounts in your department yet. Employees appear here once they sign up and are
+                    linked to your department.
+                  </p>
+                )}
+                <label className="field field-wide">
+                  <span>Task title</span>
+                  <input name="title" defaultValue={editing?.title ?? ""} required minLength={3} maxLength={140} placeholder="Prepare the Q1 campaign brief" />
+                </label>
+                <label className="field field-wide">
+                  <span>Description</span>
+                  <textarea name="description" defaultValue={editing?.description ?? ""} maxLength={2000} rows={3} placeholder="What does done look like? Add links or context." />
+                </label>
+                <label className="field">
+                  <span>Due date</span>
+                  <input type="date" name="due_date" defaultValue={editing?.dueDate ?? ""} required />
+                </label>
+                <label className="field">
+                  <span>Priority</span>
+                  <select name="priority" defaultValue={editing?.priority ?? "medium"}>
+                    {TASK_PRIORITIES.map((priority) => (
+                      <option key={priority} value={priority}>{TASK_PRIORITY_LABELS[priority]}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="form-actions">
+                  <button className="button button-outline" type="button" onClick={() => { setEditorOpen(false); setEditing(null); }}>
+                    Cancel
+                  </button>
+                  <button className="button button-primary" type="submit" disabled={busy}>
+                    {busy ? <Loader2 size={16} className="spin" /> : <Plus size={16} aria-hidden="true" />}
+                    {editing ? "Save changes" : "Assign task"}
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+        </div>
+      )}
+
+      {confirmDelete && (
+        <div className="confirm-backdrop">
+          <section className="panel modal-panel modal-panel-sm">
+            <div className="panel-toolbar">
+              <div>
+                <h2>Remove this task?</h2>
+                <p>&ldquo;{confirmDelete.title}&rdquo; will be permanently removed for {confirmDelete.assignedToName}.</p>
+              </div>
+            </div>
+            <div className="form-actions">
+              <button className="button button-outline" type="button" onClick={() => setConfirmDelete(null)}>
+                Keep task
+              </button>
+              <button className="button button-danger" type="button" disabled={busy} onClick={() => removeTask(confirmDelete)}>
+                {busy ? <Loader2 size={16} className="spin" /> : <Trash2 size={16} />} Remove
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+    </>
+  );
+}
+
+function EmployeeTasks({
+  data,
+  onToast,
+  onRefresh,
+}: {
+  data?: TasksPayload;
+  onToast: (toast: Toast) => void;
+  onRefresh: () => void;
+}) {
+  const tasks = data?.tasks ?? [];
+  const summary = summarize(tasks, data?.today ?? "");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+
+  async function patchTask(task: TaskRecord, body: Record<string, unknown>, successText: string) {
+    if (busyId) return;
+    setBusyId(task.id);
+    try {
+      const response = await fetch(`/api/tasks/${task.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        onToast({ tone: "error", text: payload.error || "We couldn't update this task." });
+        return;
+      }
+      onToast({ tone: "success", text: successText });
+      onRefresh();
+    } catch {
+      onToast({ tone: "error", text: "Network error — please try again." });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <>
+      <section className="metric-grid" aria-label="My task metrics">
+        <TaskMetric
+          label="Assigned to me"
+          value={String(summary.total)}
+          foot={`${summary.inProgress} in progress · ${summary.total - summary.inProgress - summary.completed} pending`}
+          icon={<ClipboardList size={18} />}
+          accent="teal"
+        />
+        <TaskMetric
+          label="In progress"
+          value={String(summary.inProgress)}
+          foot="Keep the momentum going"
+          icon={<Timer size={18} />}
+          accent="amber"
+        />
+        <TaskMetric
+          label="Completed"
+          value={String(summary.completed)}
+          foot="Nice work — updates emailed to your manager"
+          icon={<CheckCircle2 size={18} />}
+          accent="navy"
+        />
+        <TaskMetric
+          label="Overdue"
+          value={String(summary.overdue)}
+          foot={summary.overdue ? "These need attention first" : "You're all caught up"}
+          icon={<CalendarClock size={18} />}
+          accent={summary.overdue ? "rose" : "plum"}
+        />
+      </section>
+
+      <section className="panel">
+        <div className="panel-toolbar">
+          <div>
+            <h2>My tasks</h2>
+            <p>Assigned by your department manager</p>
+          </div>
+        </div>
+
+        {tasks.length ? (
+          <div className="task-card-list">
+            {tasks.map((task) => {
+              const badge = dueBadge(task, data?.today ?? task.dueDate);
+              const busy = busyId === task.id;
+              const noteValue = notes[task.id] ?? task.employeeNote ?? "";
+              const noteDirty = (notes[task.id] ?? "") !== (task.employeeNote ?? "");
+              return (
+                <article className="task-card" key={task.id}>
+                  <div className="task-card-head">
+                    <div className="task-title-cell">
+                      <strong>{task.title}</strong>
+                      {task.description && <small>{task.description}</small>}
+                    </div>
+                    <span className={`status-pill ${statusTone(task.status)}`}>
+                      <i />{TASK_STATUS_LABELS[task.status]}
+                    </span>
+                  </div>
+                  <div className="task-card-meta">
+                    <span className={`priority-chip ${priorityTone(task.priority)}`}>
+                      {TASK_PRIORITY_LABELS[task.priority]} priority
+                    </span>
+                    <span className="due-cell">
+                      <span>{formatDate(task.dueDate)}</span>
+                      <span className={`due-badge ${badge.className}`}>{badge.text}</span>
+                    </span>
+                    <span className="task-manager">Assigned by {task.assignedByName}</span>
+                  </div>
+                  {task.status === "completed" && task.completedAt && (
+                    <p className="task-note">Completed {formatDate(task.completedAt)}</p>
+                  )}
+
+                  <label className="field task-note-field">
+                    <span>Completion note or link</span>
+                    <input
+                      value={noteValue}
+                      maxLength={1000}
+                      placeholder="Add a note or a link to your work"
+                      onChange={(event) => setNotes((current) => ({ ...current, [task.id]: event.target.value }))}
+                    />
+                  </label>
+
+                  <div className="task-actions">
+                    {task.status !== "completed" && (
+                      <button
+                        className="button button-outline button-sm"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => patchTask(task, { status: "in_progress" }, "Marked in progress — your manager has been notified.")}
+                      >
+                        {busy ? <Loader2 size={14} className="spin" /> : <PlayCircle size={14} />}
+                        {task.status === "pending" ? "Start task" : "Keep in progress"}
+                      </button>
+                    )}
+                    <button
+                      className="button button-primary button-sm"
+                      type="button"
+                      disabled={busy || task.status === "completed"}
+                      onClick={() => patchTask(task, { status: "completed", employee_note: noteValue || null }, "Task completed — your manager has been notified.")}
+                    >
+                      {busy ? <Loader2 size={14} className="spin" /> : <CheckCircle2 size={14} />}
+                      Mark completed
+                    </button>
+                    {task.status === "completed" && (
+                      <button
+                        className="button button-outline button-sm"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => patchTask(task, { status: "pending" }, "Task reopened.")}
+                      >
+                        {busy ? <Loader2 size={14} className="spin" /> : <Undo2 size={14} />} Reopen
+                      </button>
+                    )}
+                    {noteDirty && (
+                      <button
+                        className="button button-outline button-sm"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => patchTask(task, { employee_note: noteValue || null }, "Note saved.")}
+                      >
+                        Save note
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="empty-state">
+            <span className="empty-state-icon"><ClipboardList size={19} /></span>
+            <h3>No tasks assigned yet</h3>
+            <p>When your manager assigns you a task it will appear here, and you&apos;ll get an email.</p>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join("")
+    .toUpperCase();
+}

@@ -133,6 +133,15 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+export { escapeHtml };
+
+/** Provider-agnostic email payload: subject + plain-text + HTML body. */
+export interface EmailContent {
+  subject: string;
+  text: string;
+  html: string;
+}
+
 function buildEmailContent(resetUrl: string, expiresInMinutes: number) {
   const expiry = `This link expires in ${expiresInMinutes} minutes and can only be used once.`;
 
@@ -165,7 +174,7 @@ function buildEmailContent(resetUrl: string, expiresInMinutes: number) {
 async function sendWithResend(
   config: ResendConfig,
   to: string,
-  content: ReturnType<typeof buildEmailContent>
+  content: EmailContent
 ): Promise<void> {
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -191,13 +200,17 @@ async function sendWithResend(
 async function sendWithSmtp(
   config: SmtpConfig,
   to: string,
-  content: ReturnType<typeof buildEmailContent>
+  content: EmailContent
 ): Promise<void> {
   const nodemailer = await import('nodemailer');
   const transport = nodemailer.createTransport({
     host: config.host,
     port: config.port,
     secure: config.secure,
+    // Bounded timeouts so a firewalled SMTP host can never hang a request.
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
     auth: config.user
       ? {
           user: config.user,
@@ -216,16 +229,12 @@ async function sendWithSmtp(
 }
 
 /**
- * Send a reset email through Resend or SMTP.
- * Throws on configuration/delivery failure; the caller keeps the API response
- * neutral and logs the exact link for local debugging.
+ * Send any email through Resend or SMTP.
+ * Throws on configuration/delivery failure; callers decide whether a failure
+ * should block the user action (password reset) or degrade to a log entry
+ * (task notifications).
  */
-export async function sendPasswordResetEmail(
-  to: string,
-  resetUrl: string,
-  expiresInMinutes: number
-): Promise<void> {
-  const content = buildEmailContent(resetUrl, expiresInMinutes);
+export async function sendEmail(to: string, content: EmailContent): Promise<void> {
   const provider = getMailProvider();
 
   if (provider === 'resend') {
@@ -243,4 +252,17 @@ export async function sendPasswordResetEmail(
   }
 
   throw new Error('No email provider is configured');
+}
+
+/**
+ * Send a reset email through Resend or SMTP.
+ * Throws on configuration/delivery failure; the caller keeps the API response
+ * neutral and logs the exact link for local debugging.
+ */
+export async function sendPasswordResetEmail(
+  to: string,
+  resetUrl: string,
+  expiresInMinutes: number
+): Promise<void> {
+  await sendEmail(to, buildEmailContent(resetUrl, expiresInMinutes));
 }

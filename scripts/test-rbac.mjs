@@ -344,6 +344,168 @@ async function main() {
   const adminAttendancePage = await request('/attendance', { cookie: admin.cookie, redirect: 'manual' });
   check('admin /attendance → 200', adminAttendancePage.status === 200, `status ${adminAttendancePage.status}`);
 
+  console.log('\nDepartment tasks');
+  const anonTasksPage = await request('/tasks', { redirect: 'manual' });
+  const tasksLocation = anonTasksPage.headers.get('location') || '';
+  check(
+    'anonymous /tasks → login redirect',
+    [307, 308].includes(anonTasksPage.status) && tasksLocation.includes('/auth/login'),
+    `${anonTasksPage.status} ${tasksLocation}`
+  );
+
+  const adminTasksPage = await request('/tasks', { cookie: admin.cookie, redirect: 'manual' });
+  const adminTasksLocation = adminTasksPage.headers.get('location') || '';
+  check(
+    'admin /tasks → redirected away (module excluded)',
+    [307, 308].includes(adminTasksPage.status) && !adminTasksLocation.includes('/tasks'),
+    `${adminTasksPage.status} ${adminTasksLocation}`
+  );
+
+  const hrTasksPage = await request('/tasks', { cookie: hr.cookie, redirect: 'manual' });
+  const hrTasksLocation = hrTasksPage.headers.get('location') || '';
+  check(
+    'HR /tasks → redirected away (module excluded)',
+    [307, 308].includes(hrTasksPage.status) && !hrTasksLocation.includes('/tasks'),
+    `${hrTasksPage.status} ${hrTasksLocation}`
+  );
+
+  const adminTasksList = await request('/api/tasks', { cookie: admin.cookie });
+  check('admin tasks API → 403', adminTasksList.status === 403, `status ${adminTasksList.status}`);
+  const hrTasksList = await request('/api/tasks', { cookie: hr.cookie });
+  check('HR tasks API → 403', hrTasksList.status === 403, `status ${hrTasksList.status}`);
+
+  const adminTaskCreate = await request('/api/tasks', {
+    method: 'POST',
+    cookie: admin.cookie,
+    body: { title: 'Admin should not assign', due_date: '2030-01-01', assigned_to_user_id: 'x' },
+  });
+  check('admin cannot assign tasks → 403', adminTaskCreate.status === 403, `status ${adminTaskCreate.status}`);
+
+  const hrTaskCreate = await request('/api/tasks', {
+    method: 'POST',
+    cookie: hr.cookie,
+    body: { title: 'HR should not assign', due_date: '2030-01-01', assigned_to_user_id: 'x' },
+  });
+  check('HR cannot assign tasks → 403', hrTaskCreate.status === 403, `status ${hrTaskCreate.status}`);
+
+  const assignees = await request('/api/tasks/assignees', { cookie: manager.cookie });
+  const assigneesData = await assignees.json().catch(() => ({}));
+  check('manager assignee list → 200', assignees.status === 200, `status ${assignees.status}`);
+  check(
+    'assignee list is scoped to the manager department',
+    assigneesData.department === 'Engineering' && Array.isArray(assigneesData.assignees),
+    JSON.stringify(assigneesData).slice(0, 200)
+  );
+  const engineeringAssignee = (assigneesData.assignees ?? []).find(
+    (row) => row.email === DEMO.employee.email
+  );
+  check('department employee appears in assignee list', Boolean(engineeringAssignee), JSON.stringify(assigneesData.assignees ?? []).slice(0, 200));
+
+  const adminAssignees = await request('/api/tasks/assignees', { cookie: admin.cookie });
+  check('admin assignee list → 403', adminAssignees.status === 403, `status ${adminAssignees.status}`);
+
+  const dueDate = new Date();
+  dueDate.setUTCDate(dueDate.getUTCDate() + 14);
+  const taskDueDate = dueDate.toISOString().slice(0, 10);
+
+  const taskCreate = await request('/api/tasks', {
+    method: 'POST',
+    cookie: manager.cookie,
+    body: {
+      title: 'RBAC smoke test task',
+      description: 'Created by scripts/test-rbac.mjs and removed at the end of the run.',
+      assigned_to_user_id: engineeringAssignee?.id,
+      due_date: taskDueDate,
+      priority: 'medium',
+    },
+  });
+  const taskCreateData = await taskCreate.json().catch(() => ({}));
+  check(
+    'manager assigns task to department employee → 201',
+    taskCreate.status === 201 && taskCreateData.task?.status === 'pending',
+    `${taskCreate.status} ${JSON.stringify(taskCreateData).slice(0, 200)}`
+  );
+
+  const outsideAssign = await request('/api/tasks', {
+    method: 'POST',
+    cookie: manager.cookie,
+    body: { title: 'Outside department attempt', due_date: taskDueDate, assigned_to_user_id: 'not-a-user-id' },
+  });
+  check('manager cannot assign to a non-department user → 400', outsideAssign.status === 400, `status ${outsideAssign.status}`);
+
+  const employeeTaskList = await request('/api/tasks', { cookie: employee.cookie });
+  const employeeTaskData = await employeeTaskList.json().catch(() => ({}));
+  const ownTask = (employeeTaskData.tasks ?? []).find((row) => row.title === 'RBAC smoke test task');
+  check('employee task list → 200', employeeTaskList.status === 200, `status ${employeeTaskList.status}`);
+  check('assigned task appears for the employee', Boolean(ownTask), JSON.stringify(employeeTaskData).slice(0, 200));
+
+  const employeeStatus = await request(`/api/tasks/${ownTask?.id}`, {
+    method: 'PATCH',
+    cookie: employee.cookie,
+    body: { status: 'in_progress' },
+  });
+  const employeeStatusData = await employeeStatus.json().catch(() => ({}));
+  check(
+    'employee starts the task → 200 in_progress',
+    employeeStatus.status === 200 && employeeStatusData.task?.status === 'in_progress',
+    `${employeeStatus.status} ${JSON.stringify(employeeStatusData).slice(0, 200)}`
+  );
+
+  const managerList = await request('/api/tasks', { cookie: manager.cookie });
+  const managerListData = await managerList.json().catch(() => ({}));
+  const managerTask = (managerListData.tasks ?? []).find((row) => row.title === 'RBAC smoke test task');
+  check(
+    'manager sees the in-progress update',
+    managerList.status === 200 && managerTask?.status === 'in_progress',
+    `${managerList.status} ${JSON.stringify(managerListData).slice(0, 200)}`
+  );
+
+  const employeeComplete = await request(`/api/tasks/${ownTask?.id}`, {
+    method: 'PATCH',
+    cookie: employee.cookie,
+    body: { status: 'completed', employee_note: 'Completed by the RBAC smoke test.' },
+  });
+  const employeeCompleteData = await employeeComplete.json().catch(() => ({}));
+  check(
+    'employee completes the task with a note → 200',
+    employeeComplete.status === 200 &&
+      employeeCompleteData.task?.status === 'completed' &&
+      Boolean(employeeCompleteData.task?.completedAt),
+    `${employeeComplete.status} ${JSON.stringify(employeeCompleteData).slice(0, 240)}`
+  );
+
+  const employeeEditTitle = await request(`/api/tasks/${ownTask?.id}`, {
+    method: 'PATCH',
+    cookie: employee.cookie,
+    body: { title: 'Employee should not rename tasks' },
+  });
+  check('employee cannot edit task fields → 403', employeeEditTitle.status === 403, `status ${employeeEditTitle.status}`);
+
+  const employeeDelete = await request(`/api/tasks/${ownTask?.id}`, { method: 'DELETE', cookie: employee.cookie });
+  check('employee cannot delete a task → 403', employeeDelete.status === 403, `status ${employeeDelete.status}`);
+
+  const managerEdit = await request(`/api/tasks/${ownTask?.id}`, {
+    method: 'PATCH',
+    cookie: manager.cookie,
+    body: { priority: 'high', due_date: taskDueDate },
+  });
+  const managerEditData = await managerEdit.json().catch(() => ({}));
+  check(
+    'manager can edit the task → 200 high priority',
+    managerEdit.status === 200 && managerEditData.task?.priority === 'high',
+    `${managerEdit.status} ${JSON.stringify(managerEditData).slice(0, 200)}`
+  );
+
+  const managerDelete = await request(`/api/tasks/${ownTask?.id}`, { method: 'DELETE', cookie: manager.cookie });
+  check('manager deletes their own task → 200', managerDelete.status === 200, `status ${managerDelete.status}`);
+
+  const otherManagerTaskPatch = await request(`/api/tasks/${ownTask?.id}`, {
+    method: 'PATCH',
+    cookie: manager.cookie,
+    body: { status: 'in_progress' },
+  });
+  check('deleted task → 404', otherManagerTaskPatch.status === 404, `status ${otherManagerTaskPatch.status}`);
+
   console.log('\nSign-up roles');
   const suffix = Date.now().toString(36);
   const newEmployeeEmail = `rbac-${suffix}@example.com`;
