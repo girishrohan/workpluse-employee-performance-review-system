@@ -23,6 +23,7 @@ export interface TaskRecord {
   description: string | null;
   department: string;
   assignedToUserId: string;
+  assignedToEmployeeId: string | null;
   assignedToName: string;
   assignedToEmail: string;
   assignedToCode: string | null;
@@ -48,7 +49,10 @@ export interface TasksPayload {
 }
 
 export interface TaskAssignee {
+  /** Employee directory id (stable for assignment). */
   id: string;
+  employeeId: string;
+  userId: string | null;
   fullName: string;
   email: string;
   employeeCode: string | null;
@@ -64,7 +68,10 @@ export interface TaskAssigneesPayload {
 export interface CreateTaskInput {
   title: string;
   description?: string | null;
-  assignedToUserId: string;
+  /** Preferred: employee directory id. */
+  assignedToEmployeeId?: string;
+  /** Backward compat: user account id. */
+  assignedToUserId?: string;
   dueDate: string;
   priority?: TaskPriority;
 }

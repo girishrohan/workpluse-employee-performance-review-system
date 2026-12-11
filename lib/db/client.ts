@@ -634,6 +634,9 @@ export async function ensureTasksTable(db: Database): Promise<void> {
     description: 'TEXT',
     department: 'TEXT',
     assigned_to_user_id: 'TEXT',
+    assigned_to_employee_id: 'TEXT',
+    assigned_to_email: 'TEXT',
+    assigned_to_name: 'TEXT',
     assigned_by_manager_id: 'TEXT',
     due_date: 'TEXT',
     priority: "TEXT DEFAULT 'medium'",
@@ -646,6 +649,8 @@ export async function ensureTasksTable(db: Database): Promise<void> {
 
   const indexStatements = [
     'CREATE INDEX IF NOT EXISTS idx_tasks_assigned_to ON tasks(assigned_to_user_id)',
+    'CREATE INDEX IF NOT EXISTS idx_tasks_assigned_to_employee ON tasks(assigned_to_employee_id)',
+    'CREATE INDEX IF NOT EXISTS idx_tasks_assigned_to_email ON tasks(assigned_to_email)',
     'CREATE INDEX IF NOT EXISTS idx_tasks_assigned_by ON tasks(assigned_by_manager_id)',
     'CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)',
     'CREATE INDEX IF NOT EXISTS idx_tasks_due_date ON tasks(due_date)',

@@ -24,12 +24,12 @@ type TaskJoinRow = {
   description: string | null;
   department: string;
   assigned_to_user_id: string;
-  assigned_to_name: string;
-  assigned_to_email: string;
-  assigned_to_code: string | null;
+  assigned_to_employee_id: string | null;
+  assigned_to_email: string | null;
+  assigned_to_name: string | null;
   assigned_by_manager_id: string;
-  assigned_by_name: string;
-  assigned_by_email: string;
+  assigned_by_name: string | null;
+  assigned_by_email: string | null;
   due_date: string;
   priority: string;
   status: string;
@@ -37,31 +37,26 @@ type TaskJoinRow = {
   completed_at: string | null;
   created_at: string | null;
   updated_at: string | null;
+  // joined user fields (nullable when no login account)
+  user_full_name: string | null;
+  user_email: string | null;
+  user_employee_code: string | null;
 };
 
-type AssigneeRow = {
-  id: string;
-  full_name: string;
-  email: string;
+type EmployeeDirectoryRow = {
+  employee_id: string;
   employee_code: string | null;
-  job_title: string | null;
-};
-
-type AssigneeLookupRow = {
-  id: string;
-  full_name: string;
-  email: string;
-  is_active: number | null;
-  role: string | null;
+  employee_name: string;
   department: string | null;
+  job_title: string | null;
+  status: string | null;
+  email: string | null;
+  user_id: string | null;
+  user_role: string | null;
+  user_is_active: number | null;
+  user_full_name: string | null;
+  user_email: string | null;
 };
-
-/** Users may be linked to an employee record by code, or by email as a fallback. */
-const EMPLOYEE_LINK_PREDICATE = `
-  (
-    (u.employee_code IS NOT NULL AND e.employee_code = u.employee_code)
-    OR (u.employee_code IS NULL AND e.email IS NOT NULL AND LOWER(e.email) = LOWER(u.email))
-  )`;
 
 function asStatus(value: unknown): TaskStatus | null {
   const normalized = String(value ?? '').trim();
@@ -82,20 +77,31 @@ function asDateKey(value: unknown): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null;
 }
 
+function normalizeEmail(value: unknown): string {
+  return String(value ?? '').trim().toLowerCase();
+}
+
+function normalizeDept(value: unknown): string {
+  return String(value ?? '').trim().toLowerCase();
+}
+
 function mapTask(row: TaskJoinRow, today: string): TaskRecord {
   const status = asStatus(row.status) ?? 'pending';
   const priority = asPriority(row.priority) ?? 'medium';
+  const assignedToName = row.assigned_to_name || row.user_full_name || 'Employee';
+  const assignedToEmail = row.assigned_to_email || row.user_email || '';
   return {
     id: String(row.id),
     title: row.title,
     description: row.description,
     department: row.department,
     assignedToUserId: String(row.assigned_to_user_id),
-    assignedToName: row.assigned_to_name,
-    assignedToEmail: row.assigned_to_email,
-    assignedToCode: row.assigned_to_code,
+    assignedToEmployeeId: row.assigned_to_employee_id ?? null,
+    assignedToName,
+    assignedToEmail,
+    assignedToCode: row.user_employee_code,
     assignedByManagerId: String(row.assigned_by_manager_id),
-    assignedByName: row.assigned_by_name,
+    assignedByName: row.assigned_by_name || 'Manager',
     dueDate: row.due_date,
     priority,
     status,
@@ -117,7 +123,7 @@ async function resolveManagerDepartment(
 ): Promise<string | null> {
   if (session.employeeCode) {
     const byCode = await db.get<{ department: string | null }>(
-      'SELECT department FROM employees WHERE employee_code = ?',
+      'SELECT department FROM employees WHERE employee_code = ? LIMIT 1',
       session.employeeCode
     );
     if (byCode?.department) return byCode.department;
@@ -125,7 +131,7 @@ async function resolveManagerDepartment(
 
   const byEmail = await db.get<{ department: string | null }>(
     `SELECT department FROM employees
-      WHERE email IS NOT NULL AND LOWER(email) = LOWER(?)
+      WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?))
       ORDER BY created_at ASC
       LIMIT 1`,
     session.email
@@ -133,51 +139,135 @@ async function resolveManagerDepartment(
   return byEmail?.department ?? null;
 }
 
-/** Department employees who have an active sign-in account (task assignees). */
+async function resolveManagerEmployeeId(db: Database, session: VerifiedSession): Promise<string | null> {
+  if (session.employeeCode) {
+    const byCode = await db.get<{ employee_id: string }>(
+      'SELECT employee_id FROM employees WHERE employee_code = ? LIMIT 1',
+      session.employeeCode
+    );
+    if (byCode?.employee_id) return String(byCode.employee_id);
+  }
+  const byEmail = await db.get<{ employee_id: string }>(
+    `SELECT employee_id FROM employees
+      WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?))
+      ORDER BY created_at ASC LIMIT 1`,
+    session.email
+  );
+  return byEmail?.employee_id ? String(byEmail.employee_id) : null;
+}
+
+async function resolveSessionEmployeeIds(db: Database, session: VerifiedSession): Promise<string[]> {
+  const ids = new Set<string>();
+  if (session.employeeCode) {
+    const rows = await db.all<{ employee_id: string }[]>(
+      'SELECT employee_id FROM employees WHERE employee_code = ?',
+      session.employeeCode
+    );
+    for (const r of rows) if (r.employee_id) ids.add(String(r.employee_id));
+  }
+  const rows = await db.all<{ employee_id: string }[]>(
+    `SELECT employee_id FROM employees WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?))`,
+    session.email
+  );
+  for (const r of rows) if (r.employee_id) ids.add(String(r.employee_id));
+  return Array.from(ids);
+}
+
+/**
+ * Department employees (directory source of truth). Includes employees without
+ * a login account. Left-joins users so we can attach a linked account when one exists.
+ */
 async function listDepartmentAssignees(
   db: Database,
-  department: string
+  department: string,
+  session: VerifiedSession
 ): Promise<TaskAssignee[]> {
-  const rows = await db.all<AssigneeRow[]>(
-    `SELECT u.id, u.full_name, u.email, u.employee_code,
-            (SELECT e.job_title FROM employees e
-              WHERE ${EMPLOYEE_LINK_PREDICATE}
-              ORDER BY e.employee_id LIMIT 1) AS job_title
-       FROM users u
-      WHERE LOWER(u.role) = 'employee'
-        AND COALESCE(u.is_active, 1) = 1
-        AND EXISTS (
-          SELECT 1 FROM employees e
-           WHERE e.department = ? AND ${EMPLOYEE_LINK_PREDICATE}
+  const rows = await db.all<EmployeeDirectoryRow[]>(
+    `SELECT
+        e.employee_id,
+        e.employee_code,
+        e.employee_name,
+        e.department,
+        e.job_title,
+        e.status,
+        e.email,
+        u.id AS user_id,
+        LOWER(u.role) AS user_role,
+        u.is_active AS user_is_active,
+        u.full_name AS user_full_name,
+        u.email AS user_email
+      FROM employees e
+      LEFT JOIN users u
+        ON (
+          (e.employee_code IS NOT NULL AND u.employee_code IS NOT NULL AND u.employee_code = e.employee_code)
+          OR (e.email IS NOT NULL AND LOWER(TRIM(e.email)) = LOWER(TRIM(u.email)))
         )
-      ORDER BY u.full_name COLLATE NOCASE`,
+     WHERE LOWER(TRIM(e.department)) = LOWER(TRIM(?))
+       AND LOWER(COALESCE(e.status, 'active')) IN ('active', 'on leave')
+     ORDER BY e.employee_name COLLATE NOCASE`,
     department
   );
-  return rows.map((row) => ({
-    id: String(row.id),
-    fullName: row.full_name,
-    email: row.email,
-    employeeCode: row.employee_code,
-    jobTitle: row.job_title ?? 'Team member',
-  }));
+
+  const managerEmployeeId = await resolveManagerEmployeeId(db, session);
+  const managerEmail = normalizeEmail(session.email);
+
+  const seen = new Set<string>();
+  const assignees: TaskAssignee[] = [];
+
+  for (const row of rows) {
+    const employeeId = String(row.employee_id);
+    if (seen.has(employeeId)) continue;
+
+    // Exclude the manager themselves.
+    if (managerEmployeeId && employeeId === managerEmployeeId) continue;
+    const rowEmail = normalizeEmail(row.email || row.user_email);
+    if (managerEmail && rowEmail && rowEmail === managerEmail) continue;
+
+    // Exclude admin/hr accounts (and super_admin). If linked user is admin/hr, skip.
+    const role = String(row.user_role ?? '').toLowerCase();
+    if (role === 'admin' || role === 'hr' || role === 'super_admin') continue;
+
+    // Exclude deactivated linked user accounts? The employee directory record may still be active;
+    // we allow assignment to the employee record (they may not need login), but prefer active users.
+    // Do not exclude the employee just because a linked user is inactive; the employee record is the source.
+
+    // Must have an email or name to be assignable/notify-able in a meaningful way.
+    const name = row.employee_name || row.user_full_name || 'Employee';
+    const email = (row.email || row.user_email || '').trim();
+    if (!name.trim()) continue;
+
+    seen.add(employeeId);
+    assignees.push({
+      id: employeeId,
+      employeeId,
+      userId: row.user_id ? String(row.user_id) : null,
+      fullName: name,
+      email,
+      employeeCode: row.employee_code ?? null,
+      jobTitle: row.job_title ?? 'Team member',
+    });
+  }
+
+  return assignees;
 }
 
 const TASK_SELECT = `
   SELECT t.id, t.title, t.description, t.department,
-         t.assigned_to_user_id, t.assigned_by_manager_id,
+         t.assigned_to_user_id, t.assigned_to_employee_id, t.assigned_to_email, t.assigned_to_name,
+         t.assigned_by_manager_id,
          t.due_date, t.priority, t.status, t.employee_note,
          t.completed_at, t.created_at, t.updated_at,
-         tu.full_name AS assigned_to_name, tu.email AS assigned_to_email,
-         tu.employee_code AS assigned_to_code,
+         tu.full_name AS user_full_name, tu.email AS user_email, tu.employee_code AS user_employee_code,
          mu.full_name AS assigned_by_name, mu.email AS assigned_by_email
     FROM tasks t
-    JOIN users tu ON tu.id = t.assigned_to_user_id
-    JOIN users mu ON mu.id = t.assigned_by_manager_id`;
+    LEFT JOIN users tu ON tu.id = t.assigned_to_user_id
+    LEFT JOIN users mu ON mu.id = t.assigned_by_manager_id`;
 
 /**
  * Role-scoped task list.
  * Managers see every task they assigned; employees see every task assigned to
- * them. Cancelled tasks are hidden unless explicitly filtered for.
+ * them (matched by user id or email / employee record). Cancelled tasks are
+ * hidden unless explicitly filtered for.
  */
 export async function listTasks(
   session: VerifiedSession,
@@ -194,8 +284,20 @@ export async function listTasks(
     clauses.push('t.assigned_by_manager_id = ?');
     args.push(session.userId);
   } else {
-    clauses.push('t.assigned_to_user_id = ?');
-    args.push(session.userId);
+    const employeeIds = await resolveSessionEmployeeIds(db, session);
+    const scopeClauses = ['t.assigned_to_user_id = ?', 'LOWER(TRIM(COALESCE(t.assigned_to_email, \'\'))) = LOWER(TRIM(?))'];
+    const scopeArgs: string[] = [session.userId, session.email];
+    if (employeeIds.length > 0) {
+      scopeClauses.push(`t.assigned_to_employee_id IN (${employeeIds.map(() => '?').join(', ')})`);
+      scopeArgs.push(...employeeIds);
+    }
+    // Also match legacy rows where assigned_to_user_id stored employee_id? unlikely, but safe:
+    if (employeeIds.length > 0) {
+      scopeClauses.push(`t.assigned_to_user_id IN (${employeeIds.map(() => '?').join(', ')})`);
+      scopeArgs.push(...employeeIds);
+    }
+    clauses.push(`(${scopeClauses.join(' OR ')})`);
+    args.push(...scopeArgs);
   }
 
   const status = filters.status ? asStatus(filters.status) : null;
@@ -244,12 +346,13 @@ export async function getTaskAssignees(session: VerifiedSession): Promise<TaskAs
   const department = await resolveManagerDepartment(db, session);
   if (!department) return { department: null, assignees: [] };
 
-  return { department, assignees: await listDepartmentAssignees(db, department) };
+  return { department, assignees: await listDepartmentAssignees(db, department, session) };
 }
 
 /**
  * Create a department task. Managers only; the assignee must be an active
- * employee account inside the manager's own department.
+ * employee in the manager's own department (directory-sourced). If the employee
+ * has a linked login account, we store it; otherwise we store the employee record.
  */
 export async function createTask(
   session: VerifiedSession,
@@ -284,38 +387,38 @@ export async function createTask(
 
   const priority = asPriority(input.priority) ?? 'medium';
 
-  const assignee = await db.get<AssigneeLookupRow>(
-    `SELECT u.id, u.full_name, u.email, u.is_active, LOWER(u.role) AS role,
-            (SELECT e.department FROM employees e
-              WHERE ${EMPLOYEE_LINK_PREDICATE}
-              ORDER BY e.employee_id LIMIT 1) AS department
-       FROM users u
-      WHERE u.id = ?`,
-    input.assignedToUserId
+  // Resolve assignee from department directory (accept employeeId or legacy userId).
+  const assignees = await listDepartmentAssignees(db, department, session);
+  const requestedEmployeeId = String(input.assignedToEmployeeId ?? '').trim();
+  const requestedUserId = String(input.assignedToUserId ?? '').trim();
+  const assignee = assignees.find((a) =>
+    (requestedEmployeeId && a.employeeId === requestedEmployeeId) ||
+    (requestedUserId && (a.employeeId === requestedUserId || a.userId === requestedUserId))
   );
 
-  if (!assignee || Number(assignee.is_active ?? 1) === 0 || assignee.role !== 'employee') {
-    return { error: 'Pick an active employee account to assign this task to.', status: 400 };
+  if (!assignee) {
+    return { error: 'Pick an employee from your own department.', status: 400 };
   }
-  if (assignee.department !== department) {
-    return {
-      error: `You can only assign tasks inside your own department (${department}).`,
-      status: 400,
-    };
-  }
+
+  const assignedToUserId = assignee.userId || assignee.employeeId; // satisfies NOT NULL
+  const assignedToEmail = assignee.email || null;
+  const assignedToName = assignee.fullName || 'Employee';
 
   const id = randomUUID();
   await db.run(
     `INSERT INTO tasks
-       (id, title, description, department, assigned_to_user_id, assigned_by_manager_id,
-        due_date, priority, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending',
+       (id, title, description, department, assigned_to_user_id, assigned_to_employee_id, assigned_to_email, assigned_to_name,
+        assigned_by_manager_id, due_date, priority, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending',
              strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
     id,
     title,
     description,
     department,
-    assignee.id,
+    assignedToUserId,
+    assignee.employeeId,
+    assignedToEmail,
+    assignedToName,
     session.userId,
     dueDate,
     priority
@@ -325,19 +428,32 @@ export async function createTask(
   const task = row ? mapTask(row, officeNow().date) : undefined;
 
   // Best-effort notification: never blocks or fails the assignment itself.
-  await sendTaskAssignedEmail({
-    to: assignee.email,
-    employeeName: assignee.full_name,
-    taskTitle: title,
-    description,
-    priority,
-    dueDate,
-    managerName: session.fullName,
-    department,
-    requestOrigin,
-  });
+  if (assignedToEmail) {
+    await sendTaskAssignedEmail({
+      to: assignedToEmail,
+      employeeName: assignedToName,
+      taskTitle: title,
+      description,
+      priority,
+      dueDate,
+      managerName: session.fullName,
+      department,
+      requestOrigin,
+    });
+  }
 
   return { task, status: 201 };
+}
+
+async function canEmployeeActOnTask(db: Database, session: VerifiedSession, row: TaskJoinRow): Promise<boolean> {
+  if (row.assigned_to_user_id === session.userId) return true;
+  const sessionEmail = normalizeEmail(session.email);
+  const taskEmail = normalizeEmail(row.assigned_to_email || row.user_email);
+  if (sessionEmail && taskEmail && sessionEmail === taskEmail) return true;
+  const employeeIds = await resolveSessionEmployeeIds(db, session);
+  if (row.assigned_to_employee_id && employeeIds.includes(String(row.assigned_to_employee_id))) return true;
+  if (employeeIds.includes(String(row.assigned_to_user_id))) return true;
+  return false;
 }
 
 /**
@@ -360,7 +476,7 @@ export async function updateTask(
     return { error: 'Task not found.', status: 404 };
   }
 
-  const isAssignee = row.assigned_to_user_id === session.userId;
+  const isAssignee = await canEmployeeActOnTask(db, session, row);
   const isManager = row.assigned_by_manager_id === session.userId;
 
   if (!isAssignee && !isManager) {
@@ -375,7 +491,7 @@ export async function updateTask(
     if (!isAssignee) {
       return { error: 'You can only update tasks assigned to you.', status: 403 };
     }
-    const managerOnly = ['title', 'description', 'dueDate', 'priority', 'assignedToUserId'].some(
+    const managerOnly = ['title', 'description', 'dueDate', 'priority', 'assignedToUserId', 'assignedToEmployeeId'].some(
       (field) => (input as Record<string, unknown>)[field] !== undefined
     );
     if (managerOnly) {
@@ -475,16 +591,19 @@ export async function updateTask(
 
   if (notifyManager) {
     // Best-effort: an SMTP outage never blocks the employee's update.
-    await sendTaskStatusEmail({
-      to: row.assigned_by_email,
-      managerName: row.assigned_by_name,
-      employeeName: session.fullName,
-      taskTitle: row.title,
-      status: notifyManager.status,
-      employeeNote: notifyManager.note,
-      occurredAt: new Date().toISOString(),
-      requestOrigin,
-    });
+    const managerEmail = row.assigned_by_email || '';
+    if (managerEmail) {
+      await sendTaskStatusEmail({
+        to: managerEmail,
+        managerName: row.assigned_by_name || 'Manager',
+        employeeName: session.fullName,
+        taskTitle: row.title,
+        status: notifyManager.status,
+        employeeNote: notifyManager.note,
+        occurredAt: new Date().toISOString(),
+        requestOrigin,
+      });
+    }
   }
 
   return { task, status: 200 };

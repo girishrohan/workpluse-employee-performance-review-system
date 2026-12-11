@@ -267,7 +267,8 @@ function ManagerTasks({
           description: form.get("description"),
           due_date: form.get("due_date"),
           priority: form.get("priority"),
-          assigned_to_user_id: form.get("assigned_to_user_id"),
+          assigned_to_employee_id: form.get("assigned_to_employee_id"),
+      assigned_to_user_id: form.get("assigned_to_employee_id"),
         };
 
     try {
@@ -483,7 +484,7 @@ function ManagerTasks({
                 {!editing && (
                   <label className="field field-wide">
                     <span>Employee</span>
-                    <select name="assigned_to_user_id" required defaultValue="">
+                    <select name="assigned_to_employee_id" required defaultValue="">
                       <option value="" disabled>
                         {assigneesLoading ? "Loading employees…" : "Select an employee"}
                       </option>
@@ -498,8 +499,7 @@ function ManagerTasks({
                 )}
                 {(assigneeData?.assignees.length === 0 && !assigneesLoading) && (
                   <p className="tasks-assignee-hint">
-                    No employee accounts in your department yet. Employees appear here once they sign up and are
-                    linked to your department.
+                    No active employees found in your department yet. Add employees to this department in the directory, then assign tasks here.
                   </p>
                 )}
                 <label className="field field-wide">

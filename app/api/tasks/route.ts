@@ -46,6 +46,7 @@ export async function POST(request: NextRequest) {
       {
         title: body.title,
         description: body.description ?? null,
+        assignedToEmployeeId: body.assigned_to_employee_id ?? body.employee_id,
         assignedToUserId: body.assigned_to_user_id,
         dueDate: body.due_date,
         priority: body.priority,
