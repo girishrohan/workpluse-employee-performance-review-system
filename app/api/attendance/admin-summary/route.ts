@@ -5,7 +5,7 @@ import { attendanceErrorResponse } from '@/lib/attendance/http';
 
 /** Organization-wide attendance tracker with leave review queues. */
 export async function GET(request: NextRequest) {
-  const auth = await requireApiUser(['admin']);
+  const auth = await requireApiUser(['admin','super_admin']);
   if (auth.response) return auth.response;
 
   try {

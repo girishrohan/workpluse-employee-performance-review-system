@@ -1,12 +1,12 @@
-import 'server-only';
+﻿import 'server-only';
 
 /**
  * Password-reset email delivery.
  *
  * Provider precedence:
- *   1. Resend  — when RESEND_API_KEY and a from address are configured.
- *   2. SMTP    — when SMTP_HOST and a from address are configured.
- *   3. Fallback — no mailer; the reset flow logs the exact link to the console.
+ *   1. Resend  â€” when RESEND_API_KEY and a from address are configured.
+ *   2. SMTP    â€” when SMTP_HOST and a from address are configured.
+ *   3. Fallback â€” no mailer; the reset flow logs the exact link to the console.
  *
  * Both providers are pure HTTP/JS, so this adds no native build step.
  */
@@ -266,3 +266,4 @@ export async function sendPasswordResetEmail(
 ): Promise<void> {
   await sendEmail(to, buildEmailContent(resetUrl, expiresInMinutes));
 }
+

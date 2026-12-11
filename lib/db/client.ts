@@ -483,6 +483,12 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
     console.error('[Database] System tables migration failed:', systemMigErr);
   }
 
+  try {
+    await ensureRecruitmentTables(db);
+  } catch (recruitmentMigErr) {
+    console.error('[Database] Recruitment schema migration failed:', recruitmentMigErr);
+  }
+
   // 10. Review-cycle governance (templates, participants, entries, audits).
   try {
     await ensureReviewGovernanceSchema(db);
@@ -657,6 +663,63 @@ export async function ensureTasksTable(db: Database): Promise<void> {
  * System-admin tables: immutable-ish audit trail + system/integration/security
  * configuration. Safe to call repeatedly.
  */
+
+export async function ensureRecruitmentTables(db: Database): Promise<void> {
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS job_applications (
+      id TEXT PRIMARY KEY,
+      full_name TEXT NOT NULL,
+      email TEXT NOT NULL,
+      phone TEXT NOT NULL,
+      preferred_department TEXT NOT NULL,
+      preferred_role TEXT NOT NULL,
+      qualification TEXT,
+      graduation_year TEXT,
+      skills TEXT,
+      portfolio_url TEXT,
+      cover_note TEXT,
+      cv_file_name TEXT,
+      cv_file_data TEXT,
+      cv_mime_type TEXT,
+      status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'shortlisted', 'interview_scheduled', 'selected', 'rejected')),
+      hr_notes TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS interviews (
+      id TEXT PRIMARY KEY,
+      application_id TEXT NOT NULL,
+      candidate_name TEXT NOT NULL,
+      candidate_email TEXT NOT NULL,
+      role TEXT NOT NULL,
+      scheduled_at TEXT NOT NULL,
+      mode TEXT NOT NULL DEFAULT 'google_meet' CHECK (mode IN ('google_meet', 'online', 'in_office')),
+      meeting_link TEXT,
+      location TEXT,
+      interviewer_name TEXT,
+      interviewer_email TEXT,
+      round TEXT NOT NULL DEFAULT 'hr_screening' CHECK (round IN ('hr_screening', 'technical', 'final')),
+      status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'completed', 'cancelled')),
+      outcome TEXT NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending', 'selected', 'hold', 'rejected')),
+      feedback TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  const indexes = [
+    'CREATE INDEX IF NOT EXISTS idx_job_applications_status ON job_applications(status)',
+    'CREATE INDEX IF NOT EXISTS idx_job_applications_created_at ON job_applications(created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_interviews_application_id ON interviews(application_id)',
+    'CREATE INDEX IF NOT EXISTS idx_interviews_scheduled_at ON interviews(scheduled_at)',
+  ];
+  for (const statement of indexes) {
+    try { await db.run(statement); } catch (e) { console.error('[Database] Recruitment index notice:', e); }
+  }
+}
 export async function ensureSystemTables(db: Database): Promise<void> {
   await db.run(`
     CREATE TABLE IF NOT EXISTS audit_logs (

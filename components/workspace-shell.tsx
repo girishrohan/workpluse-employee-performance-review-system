@@ -7,6 +7,7 @@ import { useSWRConfig } from "swr";
 import {
   Activity,
   ArrowUpRight,
+  Briefcase,
   CalendarDays,
   ChevronDown,
   ClipboardCheck,
@@ -36,10 +37,12 @@ const ALL_ROLES: readonly UserRole[] = ["admin", "hr", "manager", "employee"];
 const PEOPLE_ROLES: readonly UserRole[] = ["admin", "hr", "manager"];
 /** Department tasks are a manager â†” employee workflow; admin/HR are excluded. */
 const TASK_ROLES: readonly UserRole[] = ["manager", "employee"];
+const HR_ROLES: readonly UserRole[] = ["hr"];
 
 const navigation: NavItem[] = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard, roles: ALL_ROLES },
   { href: "/employees", label: "Employees", icon: Users, roles: PEOPLE_ROLES },
+  { href: "/recruitment", label: "Recruitment", icon: Briefcase, roles: HR_ROLES },
   { href: "/tasks", label: "Tasks", icon: ListChecks, roles: TASK_ROLES },
   { href: "/cycles", label: "Review cycles", icon: CalendarDays, roles: ALL_ROLES },
   { href: "/assessments", label: "Assessments", icon: ClipboardCheck, roles: ALL_ROLES },

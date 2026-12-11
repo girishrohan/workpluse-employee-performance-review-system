@@ -53,7 +53,7 @@ export default async function SectionPage({ params }: { params: Promise<{ sectio
   const { section } = await params;
   if (!sections.has(section as WorkspaceSection)) notFound();
 
-  await requirePageRole(section === "employees" ? ["admin", "hr", "manager"] : ["admin", "hr", "manager", "employee"]);
+  await requirePageRole(section === "employees" ? ["super_admin", "admin", "hr", "manager"] : ["super_admin", "admin", "hr", "manager", "employee"]);
 
   return <WorkspaceView section={section as WorkspaceSection} />;
 }

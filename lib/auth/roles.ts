@@ -122,6 +122,7 @@ export function canViewTasksModule(role: UserRole): boolean {
 export const PROTECTED_ROUTES: ReadonlyArray<{ prefix: string; roles: readonly UserRole[] }> = [
   { prefix: '/dashboard', roles: ROLES },
   { prefix: '/employees', roles: ['admin', 'hr', 'manager'] },
+  { prefix: '/recruitment', roles: ['hr'] },
   { prefix: '/cycles', roles: ROLES },
   { prefix: '/assessments', roles: ROLES },
   { prefix: '/attendance', roles: ROLES },
