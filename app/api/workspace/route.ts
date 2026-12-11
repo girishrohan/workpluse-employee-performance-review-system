@@ -35,6 +35,8 @@ type EmployeeView = {
   status: "Active" | "On leave" | "Inactive";
   hire_date: string | null;
   created_at: string | null;
+  average_score?: number | null;
+  review_count?: number;
 };
 
 type CycleView = {
@@ -146,20 +148,54 @@ export async function GET(request: NextRequest) {
 
     // Assessments contain private review scores/feedback. IT/Super Admins can
     // manage the system but do not get active review content by default.
+    // They still receive an aggregate summary (no individual comments/scores).
     const reviewsRestricted = isSystemAdmin(auth.session.role);
-    if ((type === 'all' || type === 'assessments') && !reviewsRestricted) {
+    let performanceSummary: { averageScore: number | null; reviewCount: number } = { averageScore: null, reviewCount: 0 };
+    let allAssessments: AssessmentView[] = [];
+
+    if (type === 'all' || type === 'assessments' || type === 'employees') {
       const assessmentScope = employeeScopeSql(scope);
       const rows = await db.all<DbRow[]>(
         `SELECT * FROM assessments ${assessmentScope.clause} ORDER BY created_at DESC`,
         ...assessmentScope.args
       );
-      assessments = rows.map(transformAssessment);
+      allAssessments = rows.map(transformAssessment);
+      const scores = allAssessments
+        .map((a) => Number(a.overall_score))
+        .filter((n) => Number.isFinite(n));
+      performanceSummary = {
+        averageScore: scores.length ? Math.round((scores.reduce((s, n) => s + n, 0) / scores.length) * 10) / 10 : null,
+        reviewCount: scores.length,
+      };
+      // Only expose individual review rows (which include feedback) to non-system-admin roles.
+      assessments = reviewsRestricted ? [] : allAssessments;
+    }
+
+    // Attach aggregate per-employee average (safe summary, no private comments).
+    if (employees.length > 0 && allAssessments.length > 0) {
+      const byEmployee = new Map<string, number[]>();
+      for (const a of allAssessments) {
+        const id = String(a.employee_id);
+        const score = Number(a.overall_score);
+        if (!id || !Number.isFinite(score)) continue;
+        const arr = byEmployee.get(id) ?? [];
+        arr.push(score);
+        byEmployee.set(id, arr);
+      }
+      employees = employees.map((emp) => {
+        const scores = byEmployee.get(String(emp.id)) ?? [];
+        const avg = scores.length ? Math.round((scores.reduce((s, n) => s + n, 0) / scores.length) * 10) / 10 : null;
+        return { ...emp, average_score: avg, review_count: scores.length };
+      });
+    } else if (employees.length > 0) {
+      employees = employees.map((emp) => ({ ...emp, average_score: null, review_count: 0 }));
     }
 
     return NextResponse.json({
       employees,
       cycles,
       assessments,
+      performanceSummary,
       reviewsRestricted,
       reviewsRestrictionReason: reviewsRestricted
         ? 'Private review scores and evaluation content are restricted for system administrators. HR owns review content.'

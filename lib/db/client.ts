@@ -1172,18 +1172,54 @@ export async function ensureSampleData(db: Database): Promise<void> {
     if (Number(periodCount?.count ?? 0) === 0) {
       await db.run(
         `INSERT INTO performance_periods (period_id, name, start_date, end_date, status) VALUES (?, ?, ?, ?, ?)`,
-        randomUUID(), 'FY2026 Â· H1 Mid-Year Review', '2026-01-01', '2026-06-30', 'Active'
+        randomUUID(), 'FY2026 \u2013 H1 Mid-Year Review', '2026-01-01', '2026-06-30', 'Active'
       );
       await db.run(
         `INSERT INTO performance_periods (period_id, name, start_date, end_date, status) VALUES (?, ?, ?, ?, ?)`,
-        randomUUID(), 'FY2025 Â· Q4 Annual Review', '2025-10-01', '2025-12-31', 'Completed'
+        randomUUID(), 'FY2025 \u2013 Q4 Annual Review', '2025-10-01', '2025-12-31', 'Completed'
       );
+    }
+
+    // Seed a small set of linked assessments so the dashboard/employees views
+    // show real average performance out of the box (idempotent).
+    const assessmentCount = await db.get<{ count: number }>('SELECT count(*) as count FROM assessments');
+    if (Number(assessmentCount?.count ?? 0) === 0) {
+      const employeeRows = await db.all<{ employee_id: string; employee_code: string }[]>(
+        'SELECT employee_id, employee_code FROM employees'
+      );
+      const periodRows = await db.all<{ period_id: string; name: string }[]>(
+        'SELECT period_id, name FROM performance_periods'
+      );
+      const sampleAssessments = [
+        { employee_code: 'EMP001', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 88, comments: 'Excellent delivery and strong ownership across the quarter.' },
+        { employee_code: 'EMP002', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 82, comments: 'Consistent campaign execution with clear growth in outcomes.' },
+        { employee_code: 'EMP003', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 79, comments: 'Solid sales performance and reliable follow-through.' },
+        { employee_code: 'EMP005', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 91, comments: 'High quality work and proactive collaboration with engineering.' },
+        { employee_code: 'EMP006', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 84, comments: 'Strong product judgement and dependable stakeholder communication.' },
+        { employee_code: 'EMP001', cycle_name: 'FY2026 \u2013 H1 Mid-Year Review', reviewer: 'HR Partner', overall_score: 90, comments: 'Great momentum and mentoring impact this cycle.' },
+      ];
+      for (const assessment of sampleAssessments) {
+        const emp = employeeRows.find((e) => String(e.employee_code ?? '') === assessment.employee_code);
+        const cycle = periodRows.find((c) => String(c.name ?? '') === assessment.cycle_name);
+        const employeeId = String(emp?.employee_id ?? '');
+        const periodId = String(cycle?.period_id ?? '');
+        if (!employeeId || !periodId) continue;
+        const existing = await db.get<{ assessment_id: string }>(
+          'SELECT assessment_id FROM assessments WHERE employee_id = ? AND period_id = ? LIMIT 1',
+          employeeId, periodId
+        );
+        if (existing) continue;
+        await db.run(
+          `INSERT INTO assessments (assessment_id, employee_id, period_id, reviewer, overall_score, comments, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+          randomUUID(), employeeId, periodId, assessment.reviewer, assessment.overall_score, assessment.comments
+        );
+      }
     }
   } catch (sampleErr) {
     console.error('[Database] Notice initializing sample data:', sampleErr);
   }
 }
-
 /**
  * Seed a realistic attendance + leave history the first time the workspace is
  * opened. The canonical employee account is linked by its real `user_id` so the

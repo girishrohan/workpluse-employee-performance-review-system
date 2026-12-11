@@ -1,7 +1,7 @@
 ﻿"use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { AlertCircle, Check, CheckCircle2, Download, FileText, RefreshCw, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import { useWorkspaceRole } from "@/components/workspace-user";
 

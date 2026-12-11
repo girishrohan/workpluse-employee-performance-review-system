@@ -100,11 +100,10 @@ async function seedDatabase() {
   results.employees = 'ok';
 
   // 5. Insert demo review cycles
+  // 5. Insert demo review cycles
   const demoCycles = [
-    { name: 'Q4 2024 Review', start_date: '2024-10-01', end_date: '2024-12-31', status: 'Active' },
-    { name: 'Q3 2024 Review', start_date: '2024-07-01', end_date: '2024-09-30', status: 'Completed' },
-    { name: 'Q2 2024 Review', start_date: '2024-04-01', end_date: '2024-06-30', status: 'Completed' },
-    { name: 'Q1 2024 Review', start_date: '2024-01-01', end_date: '2024-03-31', status: 'Completed' }
+    { name: 'FY2026 \u2013 H1 Mid-Year Review', start_date: '2026-01-01', end_date: '2026-06-30', status: 'Active' },
+    { name: 'FY2025 \u2013 Q4 Annual Review', start_date: '2025-10-01', end_date: '2025-12-31', status: 'Completed' },
   ];
 
   for (const cycle of demoCycles) {
@@ -129,10 +128,14 @@ async function seedDatabase() {
   const employeeRows = await db.all<LookupRow[]>('SELECT employee_id, employee_code FROM employees');
   const periodRows = await db.all<LookupRow[]>('SELECT period_id, name FROM performance_periods WHERE status = "Active" OR status = "Completed"');
 
-  // 7. Insert some sample assessments
+  // 7. Insert some sample assessments (idempotent)
   const sampleAssessments = [
-    { employee_code: 'EMP001', cycle_name: 'Q4 2024 Review', reviewer: 'Admin', overall_score: 85, comments: 'Excellent performance this quarter. Strong leadership qualities demonstrated.' },
-    { employee_code: 'EMP002', cycle_name: 'Q4 2024 Review', reviewer: 'Admin', overall_score: 78, comments: 'Good progress on marketing initiatives. Focus on creative output.' },
+    { employee_code: 'EMP001', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 88, comments: 'Excellent delivery and strong ownership across the quarter.' },
+    { employee_code: 'EMP002', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 82, comments: 'Consistent campaign execution with clear growth in outcomes.' },
+    { employee_code: 'EMP003', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 79, comments: 'Solid sales performance and reliable follow-through.' },
+    { employee_code: 'EMP005', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 91, comments: 'High quality work and proactive collaboration with engineering.' },
+    { employee_code: 'EMP006', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 84, comments: 'Strong product judgement and dependable stakeholder communication.' },
+    { employee_code: 'EMP001', cycle_name: 'FY2026 \u2013 H1 Mid-Year Review', reviewer: 'HR Partner', overall_score: 90, comments: 'Great momentum and mentoring impact this cycle.' },
   ];
 
   for (const assessment of sampleAssessments) {
@@ -140,13 +143,17 @@ async function seedDatabase() {
     const cycle = periodRows.find((c) => String(c.name ?? '') === assessment.cycle_name);
     const employeeId = String(emp?.employee_id ?? '');
     const periodId = String(cycle?.period_id ?? '');
-    if (employeeId && periodId) {
-      const id = randomUUID();
-      await db.run(`
-        INSERT INTO assessments (assessment_id, employee_id, period_id, reviewer, overall_score, comments, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-      `, id, employeeId, periodId, assessment.reviewer, assessment.overall_score, assessment.comments);
-    }
+    if (!employeeId || !periodId) continue;
+    const existing = await db.get<{ assessment_id: string }>(
+      'SELECT assessment_id FROM assessments WHERE employee_id = ? AND period_id = ? LIMIT 1',
+      employeeId, periodId
+    );
+    if (existing) continue;
+    const id = randomUUID();
+    await db.run(
+      `INSERT INTO assessments (assessment_id, employee_id, period_id, reviewer, overall_score, comments, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
+    , id, employeeId, periodId, assessment.reviewer, assessment.overall_score, assessment.comments);
   }
   results.assessments = 'ok';
 

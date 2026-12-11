@@ -18,6 +18,8 @@ type Employee = {
   status: "Active" | "On leave" | "Inactive";
   hire_date: string | null;
   created_at: string | null;
+  average_score?: number | null;
+  review_count?: number;
 };
 
 type Cycle = { 
@@ -39,7 +41,13 @@ type Assessment = {
   created_at: string | null 
 };
 
-type WorkspaceData = { employees: Employee[]; cycles: Cycle[]; assessments: Assessment[] };
+type WorkspaceData = {
+  employees: Employee[];
+  cycles: Cycle[];
+  assessments: Assessment[];
+  performanceSummary?: { averageScore: number | null; reviewCount: number };
+  reviewsRestricted?: boolean;
+};
 
 type Confirmation = {
   title: string;
@@ -146,7 +154,7 @@ const DATE_FORMATTER = new Intl.DateTimeFormat("en", {
 });
 
 function formatDate(value: string | Date | null | undefined): string {
-  if (value === null || value === undefined) return "Ã¢â‚¬â€";
+  if (value === null || value === undefined) return "—";
 
   // Normalize to a Date object
   let date: Date;
@@ -154,7 +162,7 @@ function formatDate(value: string | Date | null | undefined): string {
     date = value;
   } else {
     const raw = String(value).trim();
-    if (!raw) return "Ã¢â‚¬â€";
+    if (!raw) return "—";
 
     // Handle date-only strings (YYYY-MM-DD) without UTC/local day-shift:
     // anchor them at noon UTC so they render as the intended calendar day.
@@ -166,7 +174,7 @@ function formatDate(value: string | Date | null | undefined): string {
     }
   }
 
-  if (Number.isNaN(date.getTime())) return "Ã¢â‚¬â€";
+  if (Number.isNaN(date.getTime())) return "—";
 
   return DATE_FORMATTER.format(date);
 }
@@ -350,7 +358,10 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
   const filteredEmployees = useMemo(() => employees.filter((employee) => `${employee.full_name} ${employee.employee_code} ${employee.department} ${employee.job_title}`.toLowerCase().includes(query.toLowerCase())), [employees, query]);
   const employeeMap = useMemo(() => new Map(employees.map((employee) => [employee.id, employee])), [employees]);
   const cycleMap = useMemo(() => new Map(cycles.map((cycle) => [cycle.id, cycle])), [cycles]);
-  const averageScore = assessments.length ? Math.round(assessments.reduce((sum, item) => sum + Number(item.overall_score), 0) / assessments.length) : null;
+  const averageScore = data?.performanceSummary
+    ? data.performanceSummary.averageScore
+    : (assessments.length ? Math.round(assessments.reduce((sum, item) => sum + Number(item.overall_score), 0) / assessments.length) : null);
+  const reviewCount = data?.performanceSummary?.reviewCount ?? assessments.length;
 
   return (
     <>
@@ -372,20 +383,20 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
         </div>
       )}
       {error && <div className="data-error" role="alert"><strong>Your workspace couldn&apos;t load.</strong><span>Check your connection and try again.</span><button className="button button-outline button-sm" type="button" onClick={() => mutate()}>Retry</button></div>}
-      {isLoading && !data ? <div className="loading-panel" role="status">Loading your workspaceÃ¢â‚¬Â¦</div> : (
+      {isLoading && !data ? <div className="loading-panel" role="status">Loading your workspace…</div> : (
         <>
-          {section === "dashboard" && (role === "manager" ? <ManagerDashboard /> : <Dashboard canManage={canManageData} employees={employees} cycles={cycles} assessments={assessments} averageScore={averageScore} employeeMap={employeeMap} cycleMap={cycleMap} />)}
+          {section === "dashboard" && (role === "manager" ? <ManagerDashboard /> : <Dashboard canManage={canManageData} employees={employees} cycles={cycles} assessments={assessments} averageScore={averageScore} reviewCount={reviewCount} employeeMap={employeeMap} cycleMap={cycleMap} />)}
           {section === "employees" && <>
             {canManageData && employeeEditor !== false && <EmployeeEditor employee={employeeEditor || undefined} onCancel={() => setEmployeeEditor(false)} onSubmit={saveEmployee} />}
             <section className="panel">
               <div className="panel-toolbar"><div><h2>Team directory</h2><p>{employees.length} {employees.length === 1 ? "person" : "people"} in your workspace</p></div><label className="search-field"><Search size={16} /><span className="sr-only">Search employees</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search people" /></label></div>
-              {filteredEmployees.length ? <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>DEPARTMENT</th><th>ROLE</th><th>STATUS</th><th>START DATE</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{filteredEmployees.map((employee) => <tr key={employee.id}><td data-label="Employee"><div className="person-cell"><span className="person-avatar">{initials(employee.full_name)}</span><span><strong>{employee.full_name}</strong><small>{employee.employee_code} Ã‚Â· {employee.email}</small></span></div></td><td data-label="Department">{employee.department}</td><td data-label="Role">{employee.job_title}</td><td data-label="Status"><span className={`status-pill ${employee.status === "Active" ? "status-active" : employee.status === "On leave" ? "status-pending" : "status-muted"}`}><i />{employee.status}</span></td><td data-label="Start date">{formatDate(employee.hire_date)}</td><td data-label="Actions">{canManageData && <div className="row-actions"><button className="icon-button" type="button" aria-label={`Edit ${employee.full_name}`} onClick={() => setEmployeeEditor(employee)}><Pencil size={15} /></button><button className="icon-button icon-danger" type="button" aria-label={`Remove ${employee.full_name}`} onClick={() => requestRemoveEmployee(employee)}><Trash2 size={15} /></button></div>}</td></tr>)}</tbody></table></div> : <EmptyState title={query ? "No people match that search" : "Your directory starts here"} copy={query ? "Try another name, employee ID, or department." : "Add your first employee to bring your team into focus."} action={!query && canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setEmployeeEditor(null)}><Plus size={15} />Add employee</button> : undefined} />}
+              {filteredEmployees.length ? <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>DEPARTMENT</th><th>ROLE</th><th>STATUS</th><th>AVG SCORE</th><th>START DATE</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{filteredEmployees.map((employee) => <tr key={employee.id}><td data-label="Employee"><div className="person-cell"><span className="person-avatar">{initials(employee.full_name)}</span><span><strong>{employee.full_name}</strong><small>{employee.employee_code} Ã‚Â· {employee.email}</small></span></div></td><td data-label="Department">{employee.department}</td><td data-label="Role">{employee.job_title}</td><td data-label="Status"><span className={`status-pill ${employee.status === "Active" ? "status-active" : employee.status === "On leave" ? "status-pending" : "status-muted"}`}><i />{employee.status}</span></td><td data-label="Avg score">{employee.average_score == null ? <span className="muted">— No reviews yet</span> : <span className={`score-value ${scoreTone(Number(employee.average_score))}`}>{Number(employee.average_score).toFixed(1)} <small className="muted">({employee.review_count ?? 0})</small></span>}</td><td data-label="Start date">{formatDate(employee.hire_date)}</td><td data-label="Actions">{canManageData && <div className="row-actions"><button className="icon-button" type="button" aria-label={`Edit ${employee.full_name}`} onClick={() => setEmployeeEditor(employee)}><Pencil size={15} /></button><button className="icon-button icon-danger" type="button" aria-label={`Remove ${employee.full_name}`} onClick={() => requestRemoveEmployee(employee)}><Trash2 size={15} /></button></div>}</td></tr>)}</tbody></table></div> : <EmptyState title={query ? "No people match that search" : "Your directory starts here"} copy={query ? "Try another name, employee ID, or department." : "Add your first employee to bring your team into focus."} action={!query && canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setEmployeeEditor(null)}><Plus size={15} />Add employee</button> : undefined} />}
             </section>
           </>}
           {section === "cycles" && <>
             {canManageData && cycleEditor && <CycleEditor onCancel={() => setCycleEditor(false)} onSubmit={saveCycle} />}
             <section className="panel"><div className="panel-toolbar"><div><h2>Review cadence</h2><p>{cycles.length} {cycles.length === 1 ? "cycle" : "cycles"} created</p></div><span className="panel-icon"><CalendarDays size={19} /></span></div>
-              {cycles.length ? <div className="cycle-list">{cycles.map((cycle) => <article key={cycle.id} className="cycle-row"><div className="cycle-icon"><CalendarDays size={18} /></div><div className="cycle-info"><h3>{cycle.name}</h3><p>{formatDate(cycle.starts_on)} Ã¢â‚¬â€ {formatDate(cycle.ends_on)}</p><small>{assessments.filter((assessment) => assessment.cycle_id === cycle.id).length} assessments</small></div>{canManageData ? <><select aria-label={`Change ${cycle.name} status`} className={`cycle-status-select cycle-${cycle.status.toLowerCase()}`} value={cycle.status} onChange={(event) => updateCycleStatus(cycle, event.target.value as Cycle["status"])}><option>Draft</option><option>Active</option><option>Completed</option></select><button className="icon-button icon-danger" type="button" aria-label={`Delete ${cycle.name}`} onClick={() => requestRemoveCycle(cycle)}><Trash2 size={16} /></button></> : <span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Draft" ? "status-pending" : "status-muted"}`}><i />{cycle.status}</span>}</article>)}</div> : <EmptyState title="Set a steady review rhythm" copy={canManageData ? "Create a review cycle to give feedback a clear timeline." : "Your cycles will appear here once your HR partner sets them up."} action={canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setCycleEditor(true)}><Plus size={15} />Create a cycle</button> : undefined} />}
+              {cycles.length ? <div className="cycle-list">{cycles.map((cycle) => <article key={cycle.id} className="cycle-row"><div className="cycle-icon"><CalendarDays size={18} /></div><div className="cycle-info"><h3>{cycle.name}</h3><p>{formatDate(cycle.starts_on)} — {formatDate(cycle.ends_on)}</p><small>{assessments.filter((assessment) => assessment.cycle_id === cycle.id).length} assessments</small></div>{canManageData ? <><select aria-label={`Change ${cycle.name} status`} className={`cycle-status-select cycle-${cycle.status.toLowerCase()}`} value={cycle.status} onChange={(event) => updateCycleStatus(cycle, event.target.value as Cycle["status"])}><option>Draft</option><option>Active</option><option>Completed</option></select><button className="icon-button icon-danger" type="button" aria-label={`Delete ${cycle.name}`} onClick={() => requestRemoveCycle(cycle)}><Trash2 size={16} /></button></> : <span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Draft" ? "status-pending" : "status-muted"}`}><i />{cycle.status}</span>}</article>)}</div> : <EmptyState title="Set a steady review rhythm" copy={canManageData ? "Create a review cycle to give feedback a clear timeline." : "Your cycles will appear here once your HR partner sets them up."} action={canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setCycleEditor(true)}><Plus size={15} />Create a cycle</button> : undefined} />}
             </section>
           </>}
           {section === "reviews" && <ReviewHub cycles={cycles} employees={employees} />}
@@ -431,7 +442,7 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
   );
 }
 
-function Dashboard({ canManage, employees, cycles, assessments, averageScore, employeeMap, cycleMap }: { canManage: boolean; employees: Employee[]; cycles: Cycle[]; assessments: Assessment[]; averageScore: number | null; employeeMap: Map<string, Employee>; cycleMap: Map<string, Cycle> }) {
+function Dashboard({ canManage, employees, cycles, assessments, averageScore, reviewCount, employeeMap, cycleMap }: { canManage: boolean; employees: Employee[]; cycles: Cycle[]; assessments: Assessment[]; averageScore: number | null; reviewCount: number; employeeMap: Map<string, Employee>; cycleMap: Map<string, Cycle> }) {
   const activeEmployees = employees.filter((employee) => employee.status === "Active").length;
   const activeCycles = cycles.filter((cycle) => cycle.status === "Active").length;
   const pendingCount = cycles.filter((cycle) => cycle.status === "Active").reduce((sum, cycle) => sum + employees.filter((employee) => employee.status === "Active" && !assessments.some((assessment) => assessment.employee_id === employee.id && assessment.cycle_id === cycle.id)).length, 0);
@@ -454,13 +465,13 @@ function Dashboard({ canManage, employees, cycles, assessments, averageScore, em
           icon={<Users size={18} />}
           accent="teal"
         />
-        <MetricCard label="Average performance" value={averageScore === null ? "Ã¢â‚¬â€" : `${averageScore}`} foot={averageScore === null ? "No reviews recorded yet" : `${assessments.length} reviews inform this score`} icon={<Activity size={18} />} accent="navy" score={averageScore} />
+        <MetricCard label="Average performance" value={averageScore === null ? "—" : `${averageScore}`} foot={averageScore === null ? "No reviews recorded yet" : `${reviewCount} reviews inform this score`} icon={<Activity size={18} />} accent="navy" score={averageScore} />
         <MetricCard label="Open review cycles" value={String(activeCycles)} foot={cycles.length ? `${cycles.length} cycles set up` : "No cycles yet"} icon={<CalendarDays size={18} />} accent="amber" />
         <MetricCard label={canManage ? "Reviews to complete" : "Reviews recorded"} value={String(canManage ? pendingCount : assessments.length)} foot={canManage ? (pendingCount ? "Based on active team members" : "You're all caught up") : "Your feedback history"} icon={<ClipboardCheck size={18} />} accent="plum" />
       </section>
       <div className="dashboard-grid">
         <section className="panel dashboard-panel"><div className="panel-toolbar"><div><h2>Review cycles</h2><p>{canManage ? "Your team's review cadence" : "The cycles that include you"}</p></div><Link className="text-link" href="/cycles">All cycles <ArrowRight size={15} /></Link></div>
-          {cycles.length ? <div className="cycle-list cycle-list-compact">{cycles.slice(0, 4).map((cycle) => <div className="cycle-row" key={cycle.id}><div className="cycle-icon"><CalendarDays size={17} /></div><div className="cycle-info"><h3>{cycle.name}</h3><p>{formatDate(cycle.starts_on)} Ã¢â‚¬â€ {formatDate(cycle.ends_on)}</p></div><span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Draft" ? "status-pending" : "status-muted"}`}><i />{cycle.status}</span></div>)}</div> : <EmptyState title="No review cycles yet" copy={canManage ? "Create a review window to get started." : "Your HR partner will add review cycles here."} action={canManage ? <Link href="/cycles" className="text-link">Create a cycle <ArrowRight size={15} /></Link> : undefined} />}
+          {cycles.length ? <div className="cycle-list cycle-list-compact">{cycles.slice(0, 4).map((cycle) => <div className="cycle-row" key={cycle.id}><div className="cycle-icon"><CalendarDays size={17} /></div><div className="cycle-info"><h3>{cycle.name}</h3><p>{formatDate(cycle.starts_on)} — {formatDate(cycle.ends_on)}</p></div><span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Draft" ? "status-pending" : "status-muted"}`}><i />{cycle.status}</span></div>)}</div> : <EmptyState title="No review cycles yet" copy={canManage ? "Create a review window to get started." : "Your HR partner will add review cycles here."} action={canManage ? <Link href="/cycles" className="text-link">Create a cycle <ArrowRight size={15} /></Link> : undefined} />}
         </section>
         <section className="panel dashboard-panel"><div className="panel-toolbar"><div><h2>Latest feedback</h2><p>{canManage ? "Recent employee assessments" : "Your recent assessments"}</p></div><Link className="text-link" href="/assessments">View history <ArrowRight size={15} /></Link></div>
           {assessments.length ? <div className="feedback-list">{assessments.slice(0, 4).map((assessment) => { const employee = employeeMap.get(assessment.employee_id); return <div className="feedback-item" key={assessment.id}><span className="person-avatar">{initials(employee?.full_name ?? "Unknown")}</span><div className="feedback-copy"><strong>{employee?.full_name ?? "Employee removed"}</strong><span>{cycleMap.get(assessment.cycle_id)?.name ?? "Review cycle"} Ã‚Â· {formatDate(assessment.created_at)}</span></div><span className={`score-chip ${scoreTone(Number(assessment.overall_score))}`}>{Number(assessment.overall_score).toFixed(0)}</span></div>; })}</div> : <EmptyState title="No feedback yet" copy={canManage ? "Assessments you record will show up here." : "Your reviews will appear here when they're ready."} action={canManage ? <Link href="/assessments" className="text-link">Write a review <ArrowRight size={15} /></Link> : undefined} />}
@@ -529,7 +540,7 @@ function AssessmentEditor({ employees, cycles, onCancel, onSubmit }: { employees
             <input name="reviewer" maxLength={120} required placeholder="Your name" />
           </label>
           <label className="field">
-            <span>Overall score (0Ã¢â‚¬â€œ100)</span>
+            <span>Overall score (0–100)</span>
             <input name="overall_score" type="number" min="0" max="100" step="0.1" required placeholder="78" />
           </label>
           <label className="field field-wide">
