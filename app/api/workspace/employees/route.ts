@@ -56,6 +56,20 @@ export async function GET(request: NextRequest) {
   }
 }
 
+function mapEmployeeRow(row: any) {
+  return {
+    id: String(row.employee_id ?? row.id ?? ''),
+    employee_code: String(row.employee_code ?? ''),
+    full_name: String(row.employee_name ?? row.full_name ?? ''),
+    email: String(row.email ?? ''),
+    department: String(row.department ?? ''),
+    job_title: String(row.job_title ?? ''),
+    status: row.status ?? 'Active',
+    hire_date: row.hire_date ?? null,
+    created_at: row.created_at ?? null,
+  };
+}
+
 export async function POST(request: NextRequest) {
   try {
     const auth = await requireApiUser(['admin', 'hr']);
@@ -63,14 +77,14 @@ export async function POST(request: NextRequest) {
 
     const db = await getDb();
     await ensureTable(db);
-    
+
     const body = await request.json();
     const { employee_code, full_name, email, department, job_title, status, hire_date } = body;
-    
+
     if (!employee_code || !full_name || !department) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
-    
+
     const existing = await db.get(
       'SELECT employee_id FROM employees WHERE employee_code = ?',
       employee_code
@@ -79,7 +93,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Employee code already exists' }, { status: 409 });
     }
 
-    const employee = await insertEmployee(db, {
+    const inserted = await insertEmployee(db, {
       employee_code,
       employee_name: full_name,
       department,
@@ -88,6 +102,12 @@ export async function POST(request: NextRequest) {
       email,
       hire_date,
     });
+
+    const employee = mapEmployeeRow(inserted);
+    if (!employee.id || !employee.employee_code) {
+      throw new Error('Employee insert returned an invalid record');
+    }
+
     return NextResponse.json({ employee }, { status: 201 });
   } catch (error: any) {
     console.error('Create employee error:', error);
@@ -119,8 +139,9 @@ export async function PUT(request: NextRequest) {
       WHERE employee_id = ?
     `, full_name, email, department, job_title, status, hire_date, id);
     
-    const employee = await db.get('SELECT * FROM employees WHERE employee_id = ?', id);
-    return NextResponse.json({ employee });
+    const row = await db.get('SELECT * FROM employees WHERE employee_id = ?', id);
+    if (!row) return NextResponse.json({ error: 'Employee not found after update' }, { status: 404 });
+    return NextResponse.json({ employee: mapEmployeeRow(row) });
   } catch (error) {
     console.error('Update employee error:', error);
     return NextResponse.json({ error: 'Failed to update employee' }, { status: 500 });

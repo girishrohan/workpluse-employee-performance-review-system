@@ -796,15 +796,19 @@ export interface NewEmployeeInput {
 
 /**
  * Insert an employee row on both the current schema (TEXT UUID id) and legacy
- * schemas (INTEGER AUTOINCREMENT id). Passing a UUID to an INTEGER PRIMARY KEY
- * makes SQLite raise a datatype mismatch, which `INSERT OR IGNORE` silently
- * swallows â€” the reason the demo employee record was missing.
+ * schemas (INTEGER AUTOINCREMENT id).
+ *
+ * IMPORTANT: do NOT use INSERT OR IGNORE here — it silently swallows constraint
+ * and schema errors and makes the caller believe a row was saved when it wasn't.
  */
 export async function insertEmployee(
   db: Database,
   input: NewEmployeeInput
-): Promise<Record<string, InValue> | undefined> {
-  const columns = await db.all<{ name: string; type: string }[]>('PRAGMA table_info(employees)');
+): Promise<Record<string, InValue>> {
+  const columns = await db.all<{ name: string; type: string; notnull: number; dflt_value: unknown }[]>(
+    'PRAGMA table_info(employees)'
+  );
+  const columnNames = new Set(columns.map((column) => column.name));
   const idColumn = columns.find((column) => column.name === 'employee_id');
   const isIntegerId = /INT/i.test(idColumn?.type ?? '');
 
@@ -823,14 +827,17 @@ export async function insertEmployee(
 
   if (isIntegerId) {
     await db.run(
-      `INSERT OR IGNORE INTO employees
+      `INSERT INTO employees
          (employee_code, employee_name, department, job_title, experience_years, status, email, hire_date, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ...values
     );
   } else {
+    if (!columnNames.has('employee_id')) {
+      throw new Error('Employees table is missing employee_id column');
+    }
     await db.run(
-      `INSERT OR IGNORE INTO employees
+      `INSERT INTO employees
          (employee_id, employee_code, employee_name, department, job_title, experience_years, status, email, hire_date, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       randomUUID(),
@@ -838,7 +845,14 @@ export async function insertEmployee(
     );
   }
 
-  return db.get<Record<string, InValue>>('SELECT * FROM employees WHERE employee_code = ?', input.employee_code);
+  const inserted = await db.get<Record<string, InValue>>(
+    'SELECT * FROM employees WHERE employee_code = ?',
+    input.employee_code
+  );
+  if (!inserted) {
+    throw new Error(`Employee insert did not persist for code ${input.employee_code}`);
+  }
+  return inserted;
 }
 
 export interface SeededAccount {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/auth/api-guard';
 import { isSystemAdmin, isUserRole } from '@/lib/auth/roles';
-import { getDb } from '@/lib/db/client';
+import { getDb, insertEmployee } from '@/lib/db/client';
 import { createUser, getUserByEmail, getUserById, updateUser } from '@/lib/auth/user';
 import { hashPassword, validatePasswordStrength } from '@/lib/auth/password';
 import { recordAuditEvent } from '@/lib/audit/log';
@@ -85,10 +85,54 @@ export async function POST(request: NextRequest) {
     }
 
     const db = await getDb();
+
+    let resolvedEmployeeCode = employeeCode;
     if (employeeCode) {
-      const employee = await db.get('SELECT employee_id FROM employees WHERE employee_code = ?', employeeCode);
-      if (!employee) return fail('No employee record uses that employee code.', 'EMPLOYEE_CODE_NOT_FOUND', 400);
+      const employee = await db.get<{ employee_id: string }>('SELECT employee_id FROM employees WHERE employee_code = ?', employeeCode);
+      if (!employee) {
+        // Create the directory record so the login account and employee directory stay in sync.
+        await insertEmployee(db, {
+          employee_code: employeeCode,
+          employee_name: fullName,
+          department: department ?? 'General',
+          job_title: role === 'manager' ? 'Manager' : role === 'hr' ? 'HR Partner' : role === 'admin' || role === 'super_admin' ? 'Administrator' : 'Team Member',
+          status: 'Active',
+          email,
+        });
+      } else {
+        // Keep directory email/name/department in sync when admin provisions login.
+        await db.run(
+          `UPDATE employees SET email = COALESCE(?, email), employee_name = COALESCE(?, employee_name), department = COALESCE(?, department) WHERE employee_code = ?`,
+          email, fullName, department, employeeCode
+        );
+      }
+    } else {
+      // No employee code supplied: create/find a directory record by email so this
+      // person appears in employee lists / task assignment dropdowns.
+      const existingByEmail = await db.get<{ employee_code: string }>(
+        'SELECT employee_code FROM employees WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1',
+        email
+      );
+      if (existingByEmail?.employee_code) {
+        resolvedEmployeeCode = String(existingByEmail.employee_code);
+      } else {
+        const countRow = await db.get<{ c: number }>('SELECT count(*) as c FROM employees');
+        const nextNum = Number(countRow?.c ?? 0) + 1;
+        let generated = `EMP${String(nextNum).padStart(3, '0')}`;
+        const codeExists = await db.get<{ employee_id: string }>('SELECT employee_id FROM employees WHERE employee_code = ? LIMIT 1', generated);
+        if (codeExists) generated = `EMP${Date.now().toString().slice(-6)}`;
+        await insertEmployee(db, {
+          employee_code: generated,
+          employee_name: fullName,
+          department: department ?? 'General',
+          job_title: role === 'manager' ? 'Manager' : role === 'hr' ? 'HR Partner' : role === 'admin' || role === 'super_admin' ? 'Administrator' : 'Team Member',
+          status: 'Active',
+          email,
+        });
+        resolvedEmployeeCode = generated;
+      }
     }
+
     if (managerUserId) {
       const manager = await getUserById(managerUserId);
       if (!manager) return fail('The selected manager account was not found.', 'MANAGER_NOT_FOUND', 400);
@@ -96,7 +140,7 @@ export async function POST(request: NextRequest) {
 
     const user = await createUser(email, await hashPassword(password), role as any, fullName);
     await updateUser(user.id, {
-      employee_code: employeeCode,
+      employee_code: resolvedEmployeeCode,
       department,
       manager_user_id: managerUserId,
       is_active: 1,
