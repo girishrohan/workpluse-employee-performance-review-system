@@ -5,6 +5,7 @@ Handles database initialization, schema creation, and parameterized CRUD operati
 
 import os
 import json
+import re
 import sqlite3
 import pandas as pd
 from datetime import datetime
@@ -65,9 +66,29 @@ def init_db(db_path=DB_PATH):
         employee_name VARCHAR(100) NOT NULL,
         department VARCHAR(50) NOT NULL,
         experience_years REAL NOT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        designation TEXT NOT NULL DEFAULT '',
+        joining_date TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'Active'
+            CHECK (status IN ('Active', 'On leave', 'Inactive')),
+        data_origin TEXT NOT NULL DEFAULT 'user'
+            CHECK (data_origin IN ('user', 'demo')),
+        email TEXT
     );
     """)
+
+    employee_columns = {
+        row['name'] for row in cursor.execute("PRAGMA table_info(employees)").fetchall()
+    }
+    for column, definition in {
+        'designation': "TEXT NOT NULL DEFAULT ''",
+        'joining_date': "TEXT NOT NULL DEFAULT ''",
+        'status': "TEXT NOT NULL DEFAULT 'Active'",
+        'data_origin': "TEXT NOT NULL DEFAULT 'user'",
+        'email': 'TEXT',
+    }.items():
+        if column not in employee_columns:
+            cursor.execute(f"ALTER TABLE employees ADD COLUMN {column} {definition}")
 
     # 2. Performance Records Table
     cursor.execute("""
@@ -262,13 +283,27 @@ def get_employee_history(employee_id, db_path=DB_PATH):
 
 
 def import_records_from_df(df, db_path=DB_PATH):
-    """Imports employee records from DataFrame into the database. Returns count of inserted & skipped."""
+    """Import employee and performance data without duplicating people or reviews."""
     init_db(db_path)
     conn = get_db_connection(db_path)
     cursor = conn.cursor()
 
     inserted_count = 0
     skipped_count = 0
+    roster_count = cursor.execute("SELECT COUNT(*) FROM employees").fetchone()[0]
+    employee_columns = {
+        row['name'] for row in cursor.execute("PRAGMA table_info(employees)").fetchall()
+    }
+    role_by_department = {
+        'engineering': 'Software Engineer',
+        'product management': 'Product Manager',
+        'finance': 'Financial Analyst',
+        'operations': 'Operations Analyst',
+        'customer support': 'Customer Support Specialist',
+        'human resources': 'People Operations Specialist',
+        'marketing': 'Marketing Specialist',
+        'sales': 'Sales Representative',
+    }
 
     for _, row in df.iterrows():
         emp_code = str(row['employee_code']).strip()
@@ -282,30 +317,84 @@ def import_records_from_df(df, db_path=DB_PATH):
         cat = str(row['performance_category']).strip()
         rdate = str(row.get('review_date', datetime.now().strftime('%Y-%m-%d'))).strip()
 
-        cursor.execute("SELECT employee_id FROM employees WHERE employee_code = ?", (emp_code,))
+        if not emp_code or not emp_name or not dept:
+            skipped_count += 1
+            continue
+
+        cursor.execute(
+            "SELECT employee_id FROM employees WHERE lower(trim(employee_code)) = lower(trim(?))",
+            (emp_code,),
+        )
         existing = cursor.fetchone()
 
         if existing:
             emp_id = existing['employee_id']
-            cursor.execute("""
-            INSERT INTO performance_records 
-            (employee_id, attendance_rate, task_completion_rate, training_hours, previous_performance, performance_category, review_date)
-            VALUES (?, ?, ?, ?, ?, ?, ?);
-            """, (emp_id, att, tc, th, prev, cat, rdate))
-            skipped_count += 1
         else:
-            cursor.execute("""
-            INSERT INTO employees (employee_code, employee_name, department, experience_years)
-            VALUES (?, ?, ?, ?);
-            """, (emp_code, emp_name, dept, exp))
-            emp_id = cursor.lastrowid
+            if roster_count >= 399:
+                skipped_count += 1
+                continue
 
-            cursor.execute("""
+            cursor.execute(
+                "SELECT employee_id FROM employees WHERE lower(trim(employee_name)) = lower(trim(?))",
+                (emp_name,),
+            )
+            duplicate_name = cursor.fetchone()
+            if duplicate_name:
+                skipped_count += 1
+                continue
+
+            email = f"{re.sub(r'[^a-z0-9]+', '.', emp_name.casefold()).strip('.')}.{re.sub(r'[^a-z0-9]+', '', emp_code.casefold())}@workpulse.example"
+            cursor.execute(
+                "SELECT employee_id FROM employees WHERE lower(trim(email)) = lower(trim(?))",
+                (email,),
+            )
+            if cursor.fetchone():
+                skipped_count += 1
+                continue
+
+            title = role_by_department.get(dept.casefold(), 'Team Member')
+            hire_year = max(2000, datetime.now().year - max(1, min(30, round(exp))))
+            hire_date = f"{hire_year}-01-01"
+            values = {
+                'employee_code': emp_code,
+                'employee_name': emp_name,
+                'department': dept,
+                'experience_years': exp,
+                'designation': title,
+                'joining_date': hire_date,
+                'status': 'Active',
+                'email': email,
+            }
+            insert_columns = [column for column in values if column in employee_columns]
+            cursor.execute(
+                f"INSERT INTO employees ({', '.join(insert_columns)}) "
+                f"VALUES ({', '.join('?' for _ in insert_columns)})",
+                tuple(values[column] for column in insert_columns),
+            )
+            emp_id = cursor.lastrowid
+            roster_count += 1
+
+        cursor.execute(
+            """
+            SELECT record_id FROM performance_records
+            WHERE employee_id = ? AND review_date = ?
+            LIMIT 1
+            """,
+            (emp_id, rdate),
+        )
+        if cursor.fetchone():
+            skipped_count += 1
+            continue
+
+        cursor.execute("""
             INSERT INTO performance_records 
             (employee_id, attendance_rate, task_completion_rate, training_hours, previous_performance, performance_category, review_date)
             VALUES (?, ?, ?, ?, ?, ?, ?);
             """, (emp_id, att, tc, th, prev, cat, rdate))
+        if not existing:
             inserted_count += 1
+        else:
+            skipped_count += 1
 
     conn.commit()
     conn.close()

@@ -17,6 +17,23 @@ export async function PUT(request: NextRequest) {
     if (!id) {
       return NextResponse.json({ error: 'Employee ID required' }, { status: 400 });
     }
+    if ([full_name, email, department, job_title, hire_date].some((value) => typeof value !== 'string' || !value.trim())) {
+      return NextResponse.json({ error: 'Employee name, email, department, job title, and start date are required' }, { status: 400 });
+    }
+
+    const duplicate = await db.get(
+      `SELECT employee_id FROM employees
+        WHERE employee_id <> ?
+          AND (lower(trim(employee_name)) = lower(trim(?))
+            OR lower(trim(COALESCE(email, ''))) = lower(trim(?)))
+        LIMIT 1`,
+      id,
+      full_name,
+      email
+    );
+    if (duplicate) {
+      return NextResponse.json({ error: 'An employee with that name or email already exists' }, { status: 409 });
+    }
 
     await db.run(
       `UPDATE employees
@@ -29,6 +46,9 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ employee });
   } catch (error) {
     console.error('Update employee error:', error);
+    if (error instanceof Error && (error.message.includes('UNIQUE constraint') || error.message.includes('already exists'))) {
+      return NextResponse.json({ error: 'An employee with that name or email already exists' }, { status: 409 });
+    }
     return NextResponse.json({ error: 'Failed to update employee' }, { status: 500 });
   }
 }

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
-import { getDb, insertEmployee, type Database, type SqlParam } from '@/lib/db/client';
+import { getDb, insertEmployee, ensureSampleData, type Database, type SqlParam } from '@/lib/db/client';
 import { requireApiUser } from '@/lib/auth/api-guard';
 import { isSystemAdmin } from '@/lib/auth/roles';
 import { getDataScope, employeeScopeSql } from '@/lib/auth/scope';
@@ -80,7 +80,7 @@ function transformEmployee(row: DbRow): EmployeeView {
     full_name: asText(row.employee_name ?? row.full_name) ?? "Name not available",
     email: asText(row.email) ?? "",
     department: asText(row.department) ?? "",
-    job_title: asText(row.designation ?? row.job_title) ?? "",
+    job_title: asText(row.designation ?? row.job_title) ?? "Team Member",
     status: (asText(row.status) ?? "Active") as EmployeeView["status"],
     hire_date: safeDate(row.hire_date ?? row.joining_date),
     created_at: safeDate(row.created_at),
@@ -239,16 +239,22 @@ export async function POST(request: NextRequest) {
     // Create employee
     if (action === 'create-employee') {
       const { employee_code, full_name, email, department, job_title, status, hire_date } = data;
-      if (!employee_code || !full_name || !department) {
-        return NextResponse.json({ error: 'Enter an employee ID, full name, and department before saving.' }, { status: 400 });
+      if ([employee_code, full_name, email, department, job_title, hire_date].some((value) => typeof value !== 'string' || !value.trim())) {
+        return NextResponse.json({ error: 'Enter an employee ID, name, work email, department, job title, and start date before saving.' }, { status: 400 });
       }
       
       const existing = await db.get(
-        'SELECT employee_id FROM employees WHERE employee_code = ?',
-        employee_code
+        `SELECT employee_id FROM employees
+          WHERE lower(trim(employee_code)) = lower(trim(?))
+             OR lower(trim(employee_name)) = lower(trim(?))
+             OR lower(trim(COALESCE(email, ''))) = lower(trim(?))
+          LIMIT 1`,
+        employee_code,
+        full_name,
+        email
       );
       if (existing) {
-        return NextResponse.json({ error: 'Employee code already exists' }, { status: 409 });
+        return NextResponse.json({ error: 'An employee with that ID, name, or email already exists' }, { status: 409 });
       }
 
       const employee = await insertEmployee(db, {
@@ -313,7 +319,7 @@ export async function POST(request: NextRequest) {
     console.error('Workspace action error:', error);
     const message = errorMessage(error);
     if (message?.includes('UNIQUE constraint') || message?.includes('already exists')) {
-      return NextResponse.json({ error: 'Employee ID or code already exists' }, { status: 409 });
+      return NextResponse.json({ error: 'An employee with that ID, name, or email already exists' }, { status: 409 });
     }
     return NextResponse.json({ error: "The workspace couldn't complete that change. Please try again." }, { status: 500 });
   }
@@ -337,6 +343,23 @@ export async function PUT(request: NextRequest) {
     
     if (type === 'employee') {
       const { full_name, email, department, job_title, status, hire_date } = rest;
+      if (!id || [full_name, email, department, job_title, hire_date].some((value) => typeof value !== 'string' || !value.trim())) {
+        return NextResponse.json({ error: 'Employee name, email, department, job title, and start date are required.' }, { status: 400 });
+      }
+
+      const duplicate = await db.get(
+        `SELECT employee_id FROM employees
+          WHERE employee_id <> ?
+            AND (lower(trim(employee_name)) = lower(trim(?))
+              OR lower(trim(COALESCE(email, ''))) = lower(trim(?)))
+          LIMIT 1`,
+        id,
+        full_name,
+        email
+      );
+      if (duplicate) {
+        return NextResponse.json({ error: 'An employee with that name or email already exists' }, { status: 409 });
+      }
       
       await db.run(`
         UPDATE employees 
@@ -401,6 +424,10 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid type' }, { status: 400 });
   } catch (error) {
     console.error('Update error:', error);
+    const message = errorMessage(error);
+    if (message?.includes('UNIQUE constraint') || message?.includes('already exists')) {
+      return NextResponse.json({ error: 'An employee with that name or email already exists' }, { status: 409 });
+    }
     return NextResponse.json({ error: 'Failed to update' }, { status: 500 });
   }
 }
@@ -451,103 +478,6 @@ export async function DELETE(request: NextRequest) {
 }
 
 async function seedDatabase(db: Database) {
-  // Create employees table if not exists with correct schema
-  await db.run(`
-    CREATE TABLE IF NOT EXISTS employees (
-      employee_id TEXT PRIMARY KEY,
-      employee_code TEXT NOT NULL UNIQUE,
-      employee_name TEXT NOT NULL,
-      department TEXT NOT NULL,
-      job_title TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'Active',
-      hire_date TEXT,
-      email TEXT,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-
-  // Create performance_periods table if not exists
-  await db.run(`
-    CREATE TABLE IF NOT EXISTS performance_periods (
-      period_id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      start_date TEXT NOT NULL,
-      end_date TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'Draft',
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-
-  // Create assessments table if not exists
-  await db.run(`
-    CREATE TABLE IF NOT EXISTS assessments (
-      assessment_id TEXT PRIMARY KEY,
-      employee_id TEXT NOT NULL,
-      period_id TEXT NOT NULL,
-      reviewer TEXT NOT NULL,
-      overall_score REAL NOT NULL,
-      comments TEXT,
-      created_at TEXT DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-
-  // Insert demo employees with proper UUIDs and column names
-  const demoEmployees = [
-    { employee_code: 'EMP001', employee_name: 'John Smith', department: 'Engineering', job_title: 'Senior Developer', hire_date: '2020-01-15' },
-    { employee_code: 'EMP002', employee_name: 'Sarah Johnson', department: 'Marketing', job_title: 'Marketing Specialist', hire_date: '2021-03-10' },
-    { employee_code: 'EMP003', employee_name: 'Michael Chen', department: 'Sales', job_title: 'Sales Executive', hire_date: '2019-06-01' },
-    { employee_code: 'EMP004', employee_name: 'Emily Davis', department: 'HR', job_title: 'HR Coordinator', hire_date: '2022-01-20' },
-    { employee_code: 'EMP005', employee_name: 'David Wilson', department: 'Engineering', job_title: 'QA Engineer', hire_date: '2020-08-12' },
-  ];
-
-  for (const emp of demoEmployees) {
-    await insertEmployee(db, {
-      employee_code: emp.employee_code,
-      employee_name: emp.employee_name,
-      department: emp.department,
-      job_title: emp.job_title,
-      status: 'Active',
-      hire_date: emp.hire_date,
-    });
-  }
-
-  // Insert demo review cycles
-  const demoCycles = [
-    { name: 'Q4 2024 Review', start_date: '2024-10-01', end_date: '2024-12-31', status: 'Active' },
-    { name: 'Q3 2024 Review', start_date: '2024-07-01', end_date: '2024-09-30', status: 'Completed' },
-    { name: 'Q2 2024 Review', start_date: '2024-04-01', end_date: '2024-06-30', status: 'Completed' },
-    { name: 'Q1 2024 Review', start_date: '2024-01-01', end_date: '2024-03-31', status: 'Completed' }
-  ];
-
-  for (const cycle of demoCycles) {
-    await db.run(`
-      INSERT OR IGNORE INTO performance_periods (period_id, name, start_date, end_date, status)
-      VALUES (?, ?, ?, ?, ?)
-    `, randomUUID(), cycle.name, cycle.start_date, cycle.end_date, cycle.status);
-  }
-
-  // Get employee IDs for assessments
-  const employeeRows = await db.all<DbRow[]>('SELECT employee_id, employee_code FROM employees');
-  const periodRows = await db.all<DbRow[]>('SELECT period_id, name FROM performance_periods WHERE status = "Active" OR status = "Completed"');
-
-  // Insert some sample assessments
-  const sampleAssessments = [
-    { employee_code: 'EMP001', cycle_name: 'Q4 2024 Review', reviewer: 'Admin', overall_score: 85, comments: 'Excellent performance this quarter. Strong leadership qualities demonstrated.' },
-    { employee_code: 'EMP002', cycle_name: 'Q4 2024 Review', reviewer: 'Admin', overall_score: 78, comments: 'Good progress on marketing initiatives. Focus on creative output.' },
-  ];
-
-  for (const assessment of sampleAssessments) {
-    const emp = employeeRows.find((e) => asText(e.employee_code) === assessment.employee_code);
-    const cycle = periodRows.find((c) => asText(c.name) === assessment.cycle_name);
-    const employeeId = asText(emp?.employee_id);
-    const periodId = asText(cycle?.period_id);
-    if (employeeId && periodId) {
-      await db.run(`
-        INSERT INTO assessments (assessment_id, employee_id, period_id, reviewer, overall_score, comments, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-      `, randomUUID(), employeeId, periodId, assessment.reviewer, assessment.overall_score, assessment.comments);
-    }
-  }
-
+  await ensureSampleData(db);
   return NextResponse.json({ success: true, message: 'Sample data seeded' });
 }

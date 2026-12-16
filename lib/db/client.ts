@@ -495,6 +495,173 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
   } catch (reviewMigErr) {
     console.error('[Database] Review governance schema migration failed:', reviewMigErr);
   }
+
+  await migrateEmployeeRoster(db);
+}
+
+const EMPLOYEE_ROSTER_TARGET = 300;
+const EMPLOYEE_ROSTER_LIMIT = 399;
+const EMPLOYEE_ROSTER_MIGRATION = 'employee-roster-v1';
+
+async function migrateEmployeeRoster(db: Database): Promise<void> {
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS workpulse_migrations (
+      migration_key TEXT PRIMARY KEY,
+      applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  const migration = await db.get<{ migration_key: string }>(
+    'SELECT migration_key FROM workpulse_migrations WHERE migration_key = ?',
+    EMPLOYEE_ROSTER_MIGRATION
+  );
+  if (migration) return;
+
+  await db.transaction(async (tx) => {
+    const employeeRows = await tx.all<Record<string, unknown>[]>(
+      'SELECT * FROM employees'
+    );
+    const orderedRows = employeeRows
+      .filter((row) => String(row.employee_id ?? '').trim() && String(row.employee_code ?? '').trim() && String(row.employee_name ?? '').trim())
+      .sort((left, right) => {
+        const leftCode = String(left.employee_code ?? '');
+        const rightCode = String(right.employee_code ?? '');
+        const leftPriority = leftCode === 'WP-DEMO-001' ? 0 : leftCode.startsWith('WP-') ? 1 : 2;
+        const rightPriority = rightCode === 'WP-DEMO-001' ? 0 : rightCode.startsWith('WP-') ? 1 : 2;
+        return leftPriority - rightPriority || leftCode.localeCompare(rightCode, 'en', { numeric: true });
+      });
+
+    const managerNames = new Set([
+      SEEDED_ACCOUNTS.employee.fullName.toLocaleLowerCase(),
+      ...SEEDED_MANAGER_ACCOUNTS.map((account) => account.fullName.toLocaleLowerCase()),
+    ]);
+    const employeeIds = new Set<string>();
+    const employeeCodes = new Set<string>();
+    const employeeNames = new Set<string>();
+    const employeeEmails = new Set<string>();
+    const retainedIds: string[] = [];
+
+    for (const row of orderedRows) {
+      if (retainedIds.length >= EMPLOYEE_ROSTER_TARGET) break;
+      const id = String(row.employee_id).trim();
+      const code = String(row.employee_code).trim();
+      const name = String(row.employee_name).trim();
+      const email = String(row.email ?? '').trim();
+      const normalizedId = id.toLocaleLowerCase();
+      const normalizedCode = code.toLocaleLowerCase();
+      const normalizedName = name.normalize('NFKC').toLocaleLowerCase();
+      const normalizedEmail = email.toLocaleLowerCase();
+      const isSeedAccount = SEEDED_ACCOUNTS.employee.employeeCode === code ||
+        SEEDED_MANAGER_ACCOUNTS.some((account) => account.employeeCode === code);
+
+      if (
+        employeeIds.has(normalizedId) ||
+        employeeCodes.has(normalizedCode) ||
+        employeeNames.has(normalizedName) ||
+        (normalizedEmail && employeeEmails.has(normalizedEmail)) ||
+        (managerNames.has(normalizedName) && !isSeedAccount)
+      ) {
+        continue;
+      }
+
+      employeeIds.add(normalizedId);
+      employeeCodes.add(normalizedCode);
+      employeeNames.add(normalizedName);
+      if (normalizedEmail) employeeEmails.add(normalizedEmail);
+      retainedIds.push(id);
+    }
+
+    if (retainedIds.length) {
+      const placeholders = retainedIds.map(() => '?').join(', ');
+      await tx.run(
+        `DELETE FROM employees WHERE employee_id NOT IN (${placeholders})`,
+        ...retainedIds
+      );
+
+      const columns = await tx.all<{ name: string }[]>('PRAGMA table_info(employees)');
+      const columnNames = new Set(columns.map((column) => column.name));
+      const designationFallback = columnNames.has('designation')
+        ? "NULLIF(TRIM(designation), ''), "
+        : '';
+      const joiningDateFallback = columnNames.has('joining_date')
+        ? 'WHEN date(joining_date) IS NOT NULL THEN date(joining_date) '
+        : '';
+      const hireDateExpression = `CASE
+        WHEN date(hire_date) IS NOT NULL THEN date(hire_date)
+        ${joiningDateFallback}
+        ELSE date('now', printf('-%d years', CASE
+          WHEN experience_years >= 1 AND experience_years <= 20 THEN CAST(experience_years AS INTEGER)
+          ELSE 3
+        END))
+      END`;
+
+      await tx.run(
+        `UPDATE employees
+            SET employee_name = TRIM(employee_name),
+                employee_code = TRIM(employee_code),
+                department = COALESCE(NULLIF(TRIM(department), ''), 'Operations'),
+                job_title = COALESCE(NULLIF(TRIM(job_title), ''), ${designationFallback}
+                  CASE lower(trim(COALESCE(department, '')))
+                    WHEN 'engineering' THEN 'Software Engineer'
+                    WHEN 'product management' THEN 'Product Manager'
+                    WHEN 'finance' THEN 'Financial Analyst'
+                    WHEN 'operations' THEN 'Operations Analyst'
+                    WHEN 'customer support' THEN 'Customer Support Specialist'
+                    WHEN 'human resources' THEN 'People Operations Specialist'
+                    WHEN 'marketing' THEN 'Marketing Specialist'
+                    WHEN 'sales' THEN 'Sales Representative'
+                    ELSE 'Team Member'
+                  END),
+                email = COALESCE(NULLIF(TRIM(email), ''),
+                  lower(replace(trim(employee_name), ' ', '-')) || '.' ||
+                  lower(replace(trim(employee_code), '-', '')) || '@workpulse.example'),
+                hire_date = ${hireDateExpression},
+                status = CASE
+                  WHEN status IN ('Active', 'On leave', 'Inactive') THEN status
+                  ELSE 'Active'
+                END
+          WHERE employee_id IN (${placeholders})`,
+        ...retainedIds
+      );
+
+      const compatibilityUpdates: string[] = [];
+      if (columnNames.has('designation')) compatibilityUpdates.push('designation = job_title');
+      if (columnNames.has('joining_date')) compatibilityUpdates.push('joining_date = hire_date');
+      if (columnNames.has('data_origin')) compatibilityUpdates.push("data_origin = 'demo'");
+      if (compatibilityUpdates.length) {
+        await tx.run(
+          `UPDATE employees SET ${compatibilityUpdates.join(', ')} WHERE employee_id IN (${placeholders})`,
+          ...retainedIds
+        );
+      }
+    } else if (employeeRows.length) {
+      await tx.run('DELETE FROM employees');
+    }
+
+    await tx.run(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_code_normalized ON employees(lower(trim(employee_code)))'
+    );
+    await tx.run(
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_name_normalized ON employees(lower(trim(employee_name)))'
+    );
+    await tx.run(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_employees_email_normalized
+      ON employees(lower(trim(email)))
+      WHERE email IS NOT NULL AND trim(email) <> ''
+    `);
+    await tx.run(`
+      CREATE TRIGGER IF NOT EXISTS enforce_employee_roster_limit
+      BEFORE INSERT ON employees
+      WHEN (SELECT COUNT(*) FROM employees) >= ${EMPLOYEE_ROSTER_LIMIT}
+      BEGIN
+        SELECT RAISE(ABORT, 'Employee roster limit of ${EMPLOYEE_ROSTER_LIMIT} reached');
+      END
+    `);
+    await tx.run(
+      'INSERT INTO workpulse_migrations (migration_key) VALUES (?)',
+      EMPLOYEE_ROSTER_MIGRATION
+    );
+  });
 }
 
 /**
@@ -805,24 +972,71 @@ export async function insertEmployee(
   db: Database,
   input: NewEmployeeInput
 ): Promise<Record<string, InValue>> {
+  const employeeCode = input.employee_code.trim();
+  const employeeName = input.employee_name.trim();
+  const department = input.department.trim();
+  if (!employeeCode || !employeeName || !department) {
+    throw new Error('Employee ID, name, and department are required');
+  }
+
+  const existingCode = await db.get<Record<string, InValue>>(
+    'SELECT * FROM employees WHERE lower(trim(employee_code)) = lower(trim(?)) LIMIT 1',
+    employeeCode
+  );
+  if (existingCode) return existingCode;
+
+  const jobTitle = input.job_title?.trim() || 'Team Member';
+  const email = input.email?.trim() ||
+    `${employeeName.toLowerCase().replace(/[^a-z0-9]+/g, '.')}.${employeeCode.toLowerCase().replace(/[^a-z0-9]+/g, '')}@workpulse.example`;
+  const hireDate = input.hire_date?.trim() || new Date().toISOString().slice(0, 10);
+  const status = input.status?.trim() || 'Active';
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('A valid work email is required');
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(hireDate) || Number.isNaN(Date.parse(`${hireDate}T00:00:00Z`))) {
+    throw new Error('A valid employee start date is required');
+  }
+  if (!['Active', 'On leave', 'Inactive'].includes(status)) {
+    throw new Error('Choose a valid employee status');
+  }
+
+  const duplicate = await db.get<{ employee_id: string }>(
+    `SELECT employee_id FROM employees
+      WHERE lower(trim(employee_name)) = lower(trim(?))
+         OR lower(trim(COALESCE(email, ''))) = lower(trim(?))
+      LIMIT 1`,
+    employeeName,
+    email
+  );
+  if (duplicate) {
+    throw new Error('An employee with that name or email already exists');
+  }
+
+  const roster = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM employees');
+  if (Number(roster?.count ?? 0) >= EMPLOYEE_ROSTER_LIMIT) {
+    throw new Error(`Employee roster limit of ${EMPLOYEE_ROSTER_LIMIT} reached`);
+  }
+
   const columns = await db.all<{ name: string; type: string; notnull: number; dflt_value: unknown }[]>(
     'PRAGMA table_info(employees)'
   );
   const columnNames = new Set(columns.map((column) => column.name));
   const idColumn = columns.find((column) => column.name === 'employee_id');
   const isIntegerId = /INT/i.test(idColumn?.type ?? '');
+  const now = new Date().toISOString();
 
   const values = [
-    input.employee_code,
-    input.employee_name,
-    input.department,
-    input.job_title ?? 'Team Member',
+    employeeCode,
+    employeeName,
+    department,
+    jobTitle,
     // Legacy schemas declare this NOT NULL without a default.
     0,
-    input.status ?? 'Active',
-    input.email ?? null,
-    input.hire_date ?? null,
-    new Date().toISOString(),
+    status,
+    email,
+    hireDate,
+    now,
   ];
 
   if (isIntegerId) {
@@ -846,11 +1060,11 @@ export async function insertEmployee(
   }
 
   const inserted = await db.get<Record<string, InValue>>(
-    'SELECT * FROM employees WHERE employee_code = ?',
-    input.employee_code
+    'SELECT * FROM employees WHERE lower(trim(employee_code)) = lower(trim(?))',
+    employeeCode
   );
   if (!inserted) {
-    throw new Error(`Employee insert did not persist for code ${input.employee_code}`);
+    throw new Error(`Employee insert did not persist for code ${employeeCode}`);
   }
   return inserted;
 }
@@ -1220,35 +1434,144 @@ export async function autoSeedDemoAccounts(db: Database): Promise<void> {
   await ensureSeededAccounts(db);
 }
 
+type SampleEmployee = NewEmployeeInput & { experience_years: number };
+
+function createSampleEmployeeRoster(): SampleEmployee[] {
+  const firstNames = [
+    'Aaron', 'Aisha', 'Alex', 'Amara', 'Arjun', 'Avery', 'Carlos', 'Chloe', 'Devon', 'Elena',
+    'Farah', 'Felix', 'Hana', 'Isabel', 'Jamal', 'Jia', 'Jordan', 'Kofi', 'Leah', 'Maya',
+    'Naomi', 'Omar', 'Rafael', 'Sofia', 'Talia', 'Theo', 'Yara', 'Zane', 'Nina', 'Samir',
+  ];
+  const lastNames = [
+    'Adams', 'Bennett', 'Chen', 'Cooper', 'Davis', 'Flores', 'Garcia', 'Hall', 'Ibrahim', 'Johnson',
+    'Khan', 'Lopez',
+  ];
+  const departmentRanges = [
+    { start: 0, end: 100, department: 'Engineering', titles: ['Software Engineer', 'Senior Software Engineer', 'QA Engineer', 'DevOps Engineer', 'Data Engineer'] },
+    { start: 100, end: 150, department: 'Product Management', titles: ['Product Manager', 'Product Analyst', 'UX Researcher', 'Product Operations Manager'] },
+    { start: 150, end: 190, department: 'Finance', titles: ['Financial Analyst', 'Accountant', 'Finance Manager', 'Payroll Specialist'] },
+    { start: 190, end: 240, department: 'Operations', titles: ['Operations Analyst', 'Operations Coordinator', 'Business Operations Manager'] },
+    { start: 240, end: 300, department: 'Customer Support', titles: ['Customer Support Specialist', 'Customer Success Manager', 'Support Operations Analyst'] },
+  ];
+  const reservedNames = new Set([
+    SEEDED_ACCOUNTS.employee.fullName.toLocaleLowerCase(),
+    ...SEEDED_MANAGER_ACCOUNTS.map((account) => account.fullName.toLocaleLowerCase()),
+  ]);
+  const currentYear = new Date().getFullYear();
+  const employees: SampleEmployee[] = [];
+
+  for (let nameIndex = 0; employees.length < EMPLOYEE_ROSTER_TARGET; nameIndex += 1) {
+    const fullName = `${firstNames[nameIndex % firstNames.length]} ${lastNames[Math.floor(nameIndex / firstNames.length)]}`;
+    if (reservedNames.has(fullName.toLocaleLowerCase())) continue;
+
+    const index = employees.length;
+    const group = departmentRanges.find((range) => index >= range.start && index < range.end);
+    if (!group) break;
+    const hireYear = Math.min(currentYear - 1, 2018 + (index % 8));
+    const month = (index % 12) + 1;
+    const day = (index % 27) + 1;
+    const employeeNumber = 1001 + index;
+    const emailName = fullName.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.+|\.+$/g, '');
+
+    employees.push({
+      employee_code: `WP-${employeeNumber}`,
+      employee_name: fullName,
+      department: group.department,
+      job_title: group.titles[index % group.titles.length],
+      experience_years: Math.max(0.5, currentYear - hireYear - (index % 9) / 10),
+      status: index % 29 === 0 ? 'On leave' : index % 41 === 0 ? 'Inactive' : 'Active',
+      email: `${emailName}.${employeeNumber}@workpulse.example`,
+      hire_date: `${hireYear}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+    });
+  }
+
+  if (employees.length !== EMPLOYEE_ROSTER_TARGET) {
+    throw new Error(`Could not generate ${EMPLOYEE_ROSTER_TARGET} unique sample employees`);
+  }
+  return employees;
+}
+
+async function seedSampleEmployeeRoster(db: Database): Promise<void> {
+  const countRow = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM employees');
+  const existingCount = Number(countRow?.count ?? 0);
+  if (existingCount >= EMPLOYEE_ROSTER_TARGET) return;
+
+  const existingRows = await db.all<{ employee_code: string; employee_name: string; email: string | null }[]>(
+    'SELECT employee_code, employee_name, email FROM employees'
+  );
+  const usedCodes = new Set(existingRows.map((row) => row.employee_code.trim().toLocaleLowerCase()));
+  const usedNames = new Set(existingRows.map((row) => row.employee_name.trim().normalize('NFKC').toLocaleLowerCase()));
+  const usedEmails = new Set(existingRows.map((row) => (row.email ?? '').trim().toLocaleLowerCase()).filter(Boolean));
+  const candidates = createSampleEmployeeRoster().filter((employee) => {
+    const code = employee.employee_code.toLocaleLowerCase();
+    const name = employee.employee_name.normalize('NFKC').toLocaleLowerCase();
+    const email = employee.email?.toLocaleLowerCase() ?? '';
+    if (usedCodes.has(code) || usedNames.has(name) || usedEmails.has(email)) return false;
+    usedCodes.add(code);
+    usedNames.add(name);
+    usedEmails.add(email);
+    return true;
+  }).slice(0, EMPLOYEE_ROSTER_TARGET - existingCount);
+
+  if (candidates.length < EMPLOYEE_ROSTER_TARGET - existingCount) {
+    throw new Error('Not enough unique sample employees remain to complete the roster');
+  }
+
+  const columns = await db.all<{ name: string; type: string }[]>('PRAGMA table_info(employees)');
+  const columnNames = new Set(columns.map((column) => column.name));
+  const isIntegerId = /INT/i.test(columns.find((column) => column.name === 'employee_id')?.type ?? '');
+  const insertColumns = [
+    ...(!isIntegerId ? ['employee_id'] : []),
+    'employee_code',
+    'employee_name',
+    'department',
+    'job_title',
+    'experience_years',
+    'status',
+    'email',
+    'hire_date',
+    'created_at',
+    ...(columnNames.has('designation') ? ['designation'] : []),
+    ...(columnNames.has('joining_date') ? ['joining_date'] : []),
+    ...(columnNames.has('data_origin') ? ['data_origin'] : []),
+  ];
+  const now = new Date().toISOString();
+  const valuesFor = (employee: SampleEmployee): SqlParam[] => {
+    const valueByColumn: Record<string, SqlParam> = {
+      employee_id: randomUUID(),
+      employee_code: employee.employee_code,
+      employee_name: employee.employee_name,
+      department: employee.department,
+      job_title: employee.job_title,
+      experience_years: employee.experience_years,
+      status: employee.status,
+      email: employee.email,
+      hire_date: employee.hire_date,
+      created_at: now,
+      designation: employee.job_title,
+      joining_date: employee.hire_date,
+      data_origin: 'demo',
+    };
+    return insertColumns.map((column) => valueByColumn[column]);
+  };
+  const chunkSize = 60;
+
+  for (let start = 0; start < candidates.length; start += chunkSize) {
+    const chunk = candidates.slice(start, start + chunkSize);
+    const placeholders = chunk.map(() => `(${insertColumns.map(() => '?').join(', ')})`).join(', ');
+    await db.run(
+      `INSERT INTO employees (${insertColumns.map((column) => `"${column}"`).join(', ')})
+       VALUES ${placeholders}
+       ON CONFLICT(employee_code) DO NOTHING`,
+      ...chunk.flatMap(valuesFor)
+    );
+  }
+}
+
 /** Ensure baseline sample data exists so dashboard metrics and review cycles are populated. */
 export async function ensureSampleData(db: Database): Promise<void> {
   try {
-    const empCount = await db.get<{ count: number }>('SELECT count(*) as count FROM employees');
-    if (Number(empCount?.count ?? 0) <= 1) {
-      const demoEmployees = [
-        { employee_code: 'EMP001', employee_name: 'John Smith', department: 'Engineering', job_title: 'Senior Developer', hire_date: '2020-01-15', email: 'john.smith@company.com' },
-        { employee_code: 'EMP002', employee_name: 'Sarah Johnson', department: 'Marketing', job_title: 'Marketing Specialist', hire_date: '2021-03-10', email: 'sarah.j@company.com' },
-        { employee_code: 'EMP003', employee_name: 'Michael Chen', department: 'Sales', job_title: 'Sales Executive', hire_date: '2019-06-01', email: 'm.chen@company.com' },
-        { employee_code: 'EMP004', employee_name: 'Emily Davis', department: 'HR', job_title: 'HR Coordinator', hire_date: '2022-01-20', email: 'emily.d@company.com' },
-        { employee_code: 'EMP005', employee_name: 'David Wilson', department: 'Engineering', job_title: 'QA Engineer', hire_date: '2020-08-12', email: 'david.w@company.com' },
-        { employee_code: 'EMP006', employee_name: 'Lisa Anderson', department: 'Product', job_title: 'Product Manager', hire_date: '2018-11-05', email: 'lisa.a@company.com' },
-        { employee_code: 'EMP007', employee_name: 'Robert Martinez', department: 'Finance', job_title: 'Accountant', hire_date: '2021-09-15', email: 'r.martinez@company.com' },
-        { employee_code: 'EMP008', employee_name: 'Jennifer Lee', department: 'Customer Success', job_title: 'Support Specialist', hire_date: '2022-04-01', email: 'j.lee@company.com' },
-        { employee_code: 'EMP009', employee_name: 'Chris Thompson', department: 'Engineering', job_title: 'DevOps Engineer', hire_date: '2019-04-20', email: 'chris.t@company.com' },
-        { employee_code: 'EMP010', employee_name: 'Amanda White', department: 'Operations', job_title: 'Operations Analyst', hire_date: '2020-12-01', email: 'amanda.w@company.com' },
-      ];
-      for (const emp of demoEmployees) {
-        await insertEmployee(db, {
-          employee_code: emp.employee_code,
-          employee_name: emp.employee_name,
-          department: emp.department,
-          job_title: emp.job_title,
-          status: 'Active',
-          hire_date: emp.hire_date,
-          email: emp.email,
-        });
-      }
-    }
+    await seedSampleEmployeeRoster(db);
 
     const periodCount = await db.get<{ count: number }>('SELECT count(*) as count FROM performance_periods');
     if (Number(periodCount?.count ?? 0) === 0) {
@@ -1273,12 +1596,12 @@ export async function ensureSampleData(db: Database): Promise<void> {
         'SELECT period_id, name FROM performance_periods'
       );
       const sampleAssessments = [
-        { employee_code: 'EMP001', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 88, comments: 'Excellent delivery and strong ownership across the quarter.' },
-        { employee_code: 'EMP002', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 82, comments: 'Consistent campaign execution with clear growth in outcomes.' },
-        { employee_code: 'EMP003', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 79, comments: 'Solid sales performance and reliable follow-through.' },
-        { employee_code: 'EMP005', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 91, comments: 'High quality work and proactive collaboration with engineering.' },
-        { employee_code: 'EMP006', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 84, comments: 'Strong product judgement and dependable stakeholder communication.' },
-        { employee_code: 'EMP001', cycle_name: 'FY2026 \u2013 H1 Mid-Year Review', reviewer: 'HR Partner', overall_score: 90, comments: 'Great momentum and mentoring impact this cycle.' },
+        { employee_code: 'WP-1001', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 88, comments: 'Excellent delivery and strong ownership across the quarter.' },
+        { employee_code: 'WP-1002', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 82, comments: 'Consistent campaign execution with clear growth in outcomes.' },
+        { employee_code: 'WP-1003', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 79, comments: 'Solid delivery and reliable follow-through.' },
+        { employee_code: 'WP-1004', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 91, comments: 'High quality work and proactive collaboration.' },
+        { employee_code: 'WP-1005', cycle_name: 'FY2025 \u2013 Q4 Annual Review', reviewer: 'HR Partner', overall_score: 84, comments: 'Strong product judgement and dependable stakeholder communication.' },
+        { employee_code: 'WP-1001', cycle_name: 'FY2026 \u2013 H1 Mid-Year Review', reviewer: 'HR Partner', overall_score: 90, comments: 'Great momentum and mentoring impact this cycle.' },
       ];
       for (const assessment of sampleAssessments) {
         const emp = employeeRows.find((e) => String(e.employee_code ?? '') === assessment.employee_code);
@@ -1300,6 +1623,7 @@ export async function ensureSampleData(db: Database): Promise<void> {
     }
   } catch (sampleErr) {
     console.error('[Database] Notice initializing sample data:', sampleErr);
+    throw sampleErr;
   }
 }
 /**

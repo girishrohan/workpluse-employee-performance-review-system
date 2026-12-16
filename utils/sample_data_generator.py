@@ -24,15 +24,22 @@ DEPARTMENTS = [
 DEPT_WEIGHTS = [0.25, 0.20, 0.15, 0.10, 0.12, 0.08, 0.05, 0.05]
 
 
-def generate_sample_employees(n_samples=600, random_seed=42):
+def generate_sample_employees(n_samples=300, random_seed=42):
     """Generates synthetic employee performance records."""
+    if n_samples < 0:
+        raise ValueError("n_samples cannot be negative")
+    n_samples = min(n_samples, 300)
     np.random.seed(random_seed)
 
     emp_codes = [f"WP-{1000 + i}" for i in range(1, n_samples + 1)]
-    names = [
-        f"{np.random.choice(FIRST_NAMES)} {np.random.choice(LAST_NAMES)}"
-        for _ in range(n_samples)
+    reserved_names = {"priya nair"}
+    name_pool = [
+        f"{first} {last}"
+        for last in LAST_NAMES
+        for first in FIRST_NAMES
+        if f"{first} {last}".casefold() not in reserved_names
     ]
+    names = name_pool[:n_samples]
     departments = np.random.choice(DEPARTMENTS, size=n_samples, p=DEPT_WEIGHTS)
     experience = np.clip(np.random.exponential(3.5, n_samples) + 0.5, 0.5, 20.0).round(1)
 
@@ -85,7 +92,7 @@ def generate_sample_employees(n_samples=600, random_seed=42):
 def create_sample_files(data_dir="data"):
     """Generates sample_employees.csv and sample_template.csv."""
     os.makedirs(data_dir, exist_ok=True)
-    df = generate_sample_employees(n_samples=600)
+    df = generate_sample_employees(n_samples=300)
     sample_path = os.path.join(data_dir, "sample_employees.csv")
     df.to_csv(sample_path, index=False)
 

@@ -22,7 +22,7 @@ async function ensureTable(db: Database) {
   `);
 }
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
     const auth = await requireApiUser(['admin', 'hr', 'manager', 'employee']);
     if (auth.response) return auth.response;
@@ -56,14 +56,14 @@ export async function GET(request: NextRequest) {
   }
 }
 
-function mapEmployeeRow(row: any) {
+function mapEmployeeRow(row: Record<string, unknown>) {
   return {
     id: String(row.employee_id ?? row.id ?? ''),
     employee_code: String(row.employee_code ?? ''),
     full_name: String(row.employee_name ?? row.full_name ?? ''),
     email: String(row.email ?? ''),
     department: String(row.department ?? ''),
-    job_title: String(row.job_title ?? ''),
+    job_title: String(row.job_title ?? row.designation ?? 'Team Member'),
     status: row.status ?? 'Active',
     hire_date: row.hire_date ?? null,
     created_at: row.created_at ?? null,
@@ -81,16 +81,22 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { employee_code, full_name, email, department, job_title, status, hire_date } = body;
 
-    if (!employee_code || !full_name || !department) {
-      return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+    if ([employee_code, full_name, email, department, job_title, hire_date].some((value) => typeof value !== 'string' || !value.trim())) {
+      return NextResponse.json({ error: 'Employee ID, name, email, department, job title, and start date are required' }, { status: 400 });
     }
 
     const existing = await db.get(
-      'SELECT employee_id FROM employees WHERE employee_code = ?',
-      employee_code
+      `SELECT employee_id FROM employees
+        WHERE lower(trim(employee_code)) = lower(trim(?))
+           OR lower(trim(employee_name)) = lower(trim(?))
+           OR lower(trim(COALESCE(email, ''))) = lower(trim(?))
+        LIMIT 1`,
+      employee_code,
+      full_name,
+      email
     );
     if (existing) {
-      return NextResponse.json({ error: 'Employee code already exists' }, { status: 409 });
+      return NextResponse.json({ error: 'An employee with that ID, name, or email already exists' }, { status: 409 });
     }
 
     const inserted = await insertEmployee(db, {
@@ -109,10 +115,11 @@ export async function POST(request: NextRequest) {
     }
 
     return NextResponse.json({ employee }, { status: 201 });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Create employee error:', error);
-    if (error.message?.includes('UNIQUE constraint') || error.message?.includes('already exists')) {
-      return NextResponse.json({ error: 'Employee ID or code already exists' }, { status: 409 });
+    const message = error instanceof Error ? error.message : '';
+    if (message.includes('UNIQUE constraint') || message.includes('already exists')) {
+      return NextResponse.json({ error: 'An employee with that ID, name, or email already exists' }, { status: 409 });
     }
     return NextResponse.json({ error: 'Failed to create employee' }, { status: 500 });
   }
@@ -129,8 +136,22 @@ export async function PUT(request: NextRequest) {
     const body = await request.json();
     const { id, full_name, email, department, job_title, status, hire_date } = body;
     
-    if (!id) {
-      return NextResponse.json({ error: 'Employee ID required' }, { status: 400 });
+    if (!id || [full_name, email, department, job_title, hire_date].some((value) => typeof value !== 'string' || !value.trim())) {
+      return NextResponse.json({ error: 'Employee name, email, department, job title, and start date are required' }, { status: 400 });
+    }
+
+    const duplicate = await db.get(
+      `SELECT employee_id FROM employees
+        WHERE employee_id <> ?
+          AND (lower(trim(employee_name)) = lower(trim(?))
+            OR lower(trim(COALESCE(email, ''))) = lower(trim(?)))
+        LIMIT 1`,
+      id,
+      full_name,
+      email
+    );
+    if (duplicate) {
+      return NextResponse.json({ error: 'An employee with that name or email already exists' }, { status: 409 });
     }
     
     await db.run(`
@@ -139,7 +160,7 @@ export async function PUT(request: NextRequest) {
       WHERE employee_id = ?
     `, full_name, email, department, job_title, status, hire_date, id);
     
-    const row = await db.get('SELECT * FROM employees WHERE employee_id = ?', id);
+    const row = await db.get<Record<string, unknown>>('SELECT * FROM employees WHERE employee_id = ?', id);
     if (!row) return NextResponse.json({ error: 'Employee not found after update' }, { status: 404 });
     return NextResponse.json({ employee: mapEmployeeRow(row) });
   } catch (error) {

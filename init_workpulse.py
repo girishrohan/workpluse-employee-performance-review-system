@@ -6,7 +6,7 @@ Generates sample datasets, initializes SQLite database, and trains baseline mode
 import os
 import pandas as pd
 from utils.sample_data_generator import create_sample_files
-from database.db_manager import init_db, import_records_from_df
+from database.db_manager import get_db_connection, init_db, import_records_from_df
 from models.train_model import train_and_evaluate_all_models
 
 
@@ -23,8 +23,16 @@ def setup_workpulse():
     # 2. Initialize database
     init_db("data/workpulse.db")
     df_sample = pd.read_csv(s_path)
-    inserted, skipped = import_records_from_df(df_sample, "data/workpulse.db")
-    print(f"Database populated with {inserted} employees (skipped {skipped}).")
+    connection = get_db_connection("data/workpulse.db")
+    try:
+        employee_count = connection.execute("SELECT COUNT(*) FROM employees").fetchone()[0]
+    finally:
+        connection.close()
+    if employee_count == 0:
+        inserted, skipped = import_records_from_df(df_sample, "data/workpulse.db")
+        print(f"Database populated with {inserted} employees (skipped {skipped}).")
+    else:
+        print(f"Existing roster retained ({employee_count} employees); sample seed skipped.")
 
     # 3. Train ML Models
     results, pipelines, splits = train_and_evaluate_all_models(df_sample, "models")
