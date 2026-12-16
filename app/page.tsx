@@ -8,7 +8,7 @@ import { pageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = pageMetadata({
   title: "Performance reviews made human",
-  description: "Bring reviews, progress, and people into one thoughtful workspace. Build a steady rhythm of feedback, recognition, and growth.",
+  description: "Run reviews, track attendance, and keep employee records in one place.",
   path: "/",
 });
 
@@ -27,22 +27,22 @@ export default function HomePage() {
         <div className="hero-content">
           <div className="hero-badge">
             <Users className="badge-sparkle" size={14} />
-            <span>Built for thoughtful, role-aware reviews</span>
+            <span>For HR, managers, and employees</span>
           </div>
 
           <h1 className="hero-title">
-            Performance is a <span className="highlight">conversation</span>, not a score.
+            Employee reviews, without the spreadsheet mess.
           </h1>
 
           <p className="hero-description">
             Bring reviews, progress, and people into focus — all in one thoughtful workspace.
-            WorkPulse helps teams build a steady rhythm of feedback, recognition, and growth.
+            WorkPulse gives managers and HR a simple place to run reviews and keep records straight.
           </p>
 
           <div className="hero-actions">
             <Link href="/auth/sign-up" className="button button-primary button-lg">
               <ArrowRight size={18} />
-              <span>Start your workspace</span>
+              <span>Create account</span>
             </Link>
             <Link href="/auth/login" className="button button-outline button-lg">
               <span>Sign in</span>
@@ -50,7 +50,7 @@ export default function HomePage() {
           </div>
 
           <p className="hero-trust">
-            Private by default. Role-based access. Your team, your workspace.
+            Role-based access. Your team's data stays in your workspace.
           </p>
         </div>
 
@@ -91,8 +91,8 @@ export default function HomePage() {
       {/* Features Section */}
       <section className="features" id="features">
         <div className="features-header">
-          <p className="features-eyebrow">WHY WORKPULSE</p>
-          <h2>Built for how people actually grow</h2>
+          <p className="features-eyebrow">WHAT IT COVERS</p>
+          <h2>The basics, done well</h2>
         </div>
 
         <div className="features-grid">
@@ -100,15 +100,15 @@ export default function HomePage() {
             <div className="feature-icon teal">
               <Users size={24} />
             </div>
-            <h3>People-first directory</h3>
-            <p>Keep your team roster current with roles, departments, and start dates. Search and filter instantly.</p>
+            <h3>Employee directory</h3>
+            <p>Keep names, roles, departments, and start dates in one list. Find people quickly.</p>
           </article>
 
           <article className="feature-card">
             <div className="feature-icon navy">
               <CalendarDays size={24} />
             </div>
-            <h3>Steady review rhythm</h3>
+            <h3>Review cycles</h3>
             <p>Create review cycles with clear windows. Draft, activate, and complete — on your timeline.</p>
           </article>
 
@@ -116,7 +116,7 @@ export default function HomePage() {
             <div className="feature-icon amber">
               <ClipboardCheck size={24} />
             </div>
-            <h3>Meaningful assessments</h3>
+            <h3>Assessments</h3>
             <p>Capture thoughtful feedback with scores, written feedback, and reviewer context — all in one place.</p>
           </article>
 
@@ -124,7 +124,7 @@ export default function HomePage() {
             <div className="feature-icon purple">
               <TrendingUp size={24} />
             </div>
-            <h3>Performance insights</h3>
+            <h3>Team overview</h3>
             <p>Track team health at a glance. Average scores, pending reviews, and cycle progress — no spreadsheets needed.</p>
           </article>
 
@@ -132,16 +132,16 @@ export default function HomePage() {
             <div className="feature-icon green">
               <Activity size={24} />
             </div>
-            <h3>Clear performance insights</h3>
-            <p>See averages, review progress, and patterns across your team without maintaining spreadsheets.</p>
+            <h3>Attendance and leave</h3>
+            <p>Track check-ins and leave requests alongside performance data.</p>
           </article>
 
           <article className="feature-card">
             <div className="feature-icon blue">
               <Shield size={24} />
             </div>
-            <h3>Private by default</h3>
-            <p>Your workspace is yours alone. No sample data, no shared tenancy, no external access.</p>
+            <h3>Access controls</h3>
+            <p>Each role sees what it should: admins manage the system, HR manages reviews, managers see their team.</p>
           </article>
         </div>
       </section>
@@ -150,14 +150,14 @@ export default function HomePage() {
       <section className="how-it-works" id="how-it-works">
         <div className="how-header">
           <p className="how-eyebrow">HOW IT WORKS</p>
-          <h2>From setup to insights in minutes</h2>
+          <h2>Getting started</h2>
         </div>
 
         <div className="steps">
           <div className="step">
             <div className="step-number">01</div>
             <div className="step-content">
-              <h3>Create your workspace</h3>
+              <h3>Create an account</h3>
               <p>Sign up with your work email. No credit card, no trial timer — just start.</p>
             </div>
           </div>
@@ -165,15 +165,15 @@ export default function HomePage() {
           <div className="step">
             <div className="step-number">02</div>
             <div className="step-content">
-              <h3>Add your people</h3>
-              <p>Import or manually add employees with roles, departments, and start dates.</p>
+              <h3>Add employees</h3>
+              <p>Add employees with their role, department, and start date.</p>
             </div>
           </div>
 
           <div className="step">
             <div className="step-number">03</div>
             <div className="step-content">
-              <h3>Set a review cycle</h3>
+              <h3>Open a review cycle</h3>
               <p>Define review windows — quarterly, bi-annual, or custom. Activate when ready.</p>
             </div>
           </div>
@@ -181,16 +181,16 @@ export default function HomePage() {
           <div className="step">
             <div className="step-number">04</div>
             <div className="step-content">
-              <h3>Capture feedback</h3>
-              <p>Write thoughtful assessments with scores and written feedback. Save and share.</p>
+              <h3>Write reviews</h3>
+              <p>Enter scores and written feedback for each person.</p>
             </div>
           </div>
 
           <div className="step">
             <div className="step-number">05</div>
             <div className="step-content">
-              <h3>Track progress</h3>
-              <p>See team health at a glance and spot growth areas and wins as reviews are recorded.</p>
+              <h3>Follow progress</h3>
+              <p>Check completion, averages, and pending reviews from the dashboard.</p>
             </div>
           </div>
         </div>
@@ -199,8 +199,8 @@ export default function HomePage() {
       {/* CTA Section */}
       <section className="cta">
         <div className="cta-content">
-          <h2>Ready to bring clarity to performance?</h2>
-          <p>Create your private workspace in under a minute. Just your people and your review rhythm.</p>
+          <h2>Ready to get started?</h2>
+          <p>Create an account and add your first employee.</p>
           <Link href="/auth/sign-up" className="button button-primary button-lg cta-button">
             <ArrowRight size={18} />
             <span>Start free — no credit card</span>

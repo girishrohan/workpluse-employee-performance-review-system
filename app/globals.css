@@ -13,7 +13,7 @@ button { color: inherit; }
 .workspace-frame { min-height: 100vh; display: flex; background: var(--canvas); }
 .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 30; display: flex; width: 248px; min-height: 0; flex-direction: column; overflow-x: hidden; overflow-y: auto; padding: 26px 16px 16px; background: var(--navy); color: #fff; }
 .brand-lockup, .auth-panel-brand, .auth-aside-top { display: flex; align-items: center; gap: 10px; font-family: var(--font-manrope), sans-serif; font-size: 18px; font-weight: 800; letter-spacing: -.6px; }
-.brand-mark { display: inline-grid; width: 34px; height: 34px; place-items: center; flex: 0 0 auto; border-radius: 11px; background: var(--teal); color: white; font-family: var(--font-manrope), sans-serif; font-size: 17px; font-weight: 800; box-shadow: 0 5px 12px rgba(22, 140, 131, .18); }
+.brand-mark { display: inline-grid; width: 34px; height: 34px; place-items: center; flex: 0 0 auto; border-radius: 10px; background: var(--teal-dark); color: white; font-family: var(--font-manrope), sans-serif; font-size: 17px; font-weight: 800; }
 .brand-mark::before, .logo-mark::before { content: "W"; }
 .workspace-switcher { display: flex; align-items: center; gap: 10px; margin-top: 34px; padding: 11px 10px; border: 1px solid rgba(255,255,255,.13); border-radius: 11px; background: rgba(255,255,255,.06); }
 .workspace-avatar, .profile-avatar { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border-radius: 10px; background: #d5eee9; color: #126c65; font-family: var(--font-manrope), sans-serif; font-size: 14px; font-weight: 800; }
@@ -81,15 +81,15 @@ button { color: inherit; }
 .button { display: inline-flex; min-height: 40px; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; border: 1px solid transparent; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer; transition: transform .15s ease, box-shadow .15s ease, background .15s ease; }
 .button:hover:not(:disabled) { transform: translateY(-1px); }
 .button:disabled { opacity: .6; cursor: not-allowed; }
-.button-primary { background: var(--teal-dark); color: white; box-shadow: 0 3px 8px rgba(22,140,131,.15); }
-.button-primary:hover:not(:disabled) { background: #0a5d56; box-shadow: 0 5px 12px rgba(22,140,131,.2); }
+.button-primary { background: var(--teal-dark); color: white; }
+.button-primary:hover:not(:disabled) { background: #0a5d56; }
 .button-outline { border-color: var(--line-strong); background: white; color: var(--ink); }
 .button-outline:hover { border-color: #a9c3c7; background: #f8fbfb; }
 .button-danger { background: var(--rose); color: white; }
 .button-danger:hover:not(:disabled) { background: #9f3e4f; }
 .button-sm { min-height: 34px; padding: 0 11px; font-size: 11px; }
 .button-full { width: 100%; min-height: 46px; }
-.welcome-banner { position: relative; display: flex; min-height: 220px; align-items: center; justify-content: space-between; overflow: hidden; padding: 28px 37px; border-radius: 16px; background: linear-gradient(110deg, #102a43 0%, #183d55 68%, #1c5360 100%); color: white; box-shadow: 0 12px 30px rgba(16,42,67,.11); }
+.welcome-banner { position: relative; display: flex; min-height: 200px; align-items: center; justify-content: space-between; overflow: hidden; padding: 28px 32px; border: 1px solid #1e3a52; border-radius: 12px; background: #16324a; color: white; }
 .welcome-copy { position: relative; z-index: 1; max-width: 570px; }
 .welcome-kicker { display: inline-flex; align-items: center; gap: 7px; color: #82d3c5; font-size: 9px; font-weight: 800; letter-spacing: 1.45px; }
 .welcome-copy h2 { max-width: 480px; margin: 13px 0 8px; font-family: var(--font-manrope), sans-serif; font-size: clamp(23px, 3vw, 31px); font-weight: 700; letter-spacing: -.9px; line-height: 1.25; }
@@ -101,7 +101,7 @@ button { color: inherit; }
 .welcome-mark { position: absolute; top: 50%; left: 50%; display: grid; width: 73px; height: 73px; place-items: center; border: 1px solid rgba(255,255,255,.35); border-radius: 23px; background: linear-gradient(145deg, #2c918b, #176a72); color: white; font-family: var(--font-manrope), sans-serif; font-size: 30px; font-weight: 800; box-shadow: 0 10px 32px rgba(0,0,0,.16); transform: translate(-50%, -50%) rotate(-7deg); }
 .welcome-spark { position: absolute; width: 9px; height: 9px; border-radius: 50%; background: #a2e2d8; box-shadow: 0 0 16px rgba(162,226,216,.8); }.spark-one { top: 31px; right: 47px; }.spark-two { bottom: 22px; left: 26px; width: 6px; height: 6px; background: #f2c86e; }
 .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 18px 0; }
-.metric-card { min-width: 0; padding: 17px 18px 15px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 3px 12px rgba(16,42,67,.025); }
+.metric-card { min-width: 0; padding: 17px 18px 15px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .metric-top, .metric-value-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .metric-top > span:first-child { color: #718290; font-size: 11px; font-weight: 600; }
 .metric-icon { display: grid; width: 32px; height: 32px; place-items: center; border-radius: 9px; background: var(--teal-pale); color: var(--teal-dark); }
@@ -111,7 +111,7 @@ button { color: inherit; }
 .metric-card > p { margin: 7px 0 0; color: #8a99a5; font-size: 10px; line-height: 1.45; }
 .metric-trend { padding: 4px 7px; border-radius: 6px; font-size: 9px; font-weight: 700; }.score-high { color: #0e7d68; }.score-mid { color: #a96812; }.score-low { color: #b84858; }
 .dashboard-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.panel { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 3px 14px rgba(16,42,67,.025); }
+.panel { min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .dashboard-panel { min-height: 280px; padding: 18px 19px 12px; }
 .panel-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px; }
 .panel-toolbar h2, .editor-panel h2 { margin: 0; color: var(--navy); font-family: var(--font-manrope), sans-serif; font-size: 15px; font-weight: 750; letter-spacing: -.3px; }

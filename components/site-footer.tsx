@@ -10,7 +10,7 @@ export function SiteFooter() {
             <span className="logo-mark" aria-hidden="true" />
             <span>WorkPulse</span>
           </Link>
-          <p>Performance with purpose. Thoughtful reviews for stronger teams.</p>
+          <p>Employee reviews, attendance, and people operations in one workspace.</p>
           <div className="footer-contact">
             <a href="mailto:hello@workpulse.app">
               <Mail size={14} aria-hidden="true" />

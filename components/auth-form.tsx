@@ -71,6 +71,13 @@ const SAFE_DESTINATIONS = new Set([
   "/employees",
   "/cycles",
   "/assessments",
+  "/reviews",
+  "/my-reviews",
+  "/team-reviews",
+  "/review-management",
+  "/attendance",
+  "/tasks",
+  "/recruitment",
   "/profile",
   "/settings",
 ]);
@@ -173,19 +180,19 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
       <div className="auth-aside" aria-hidden="true">
         <div className="auth-aside-top"><div className="brand-mark" aria-hidden="true" /><span>WorkPulse</span></div>
         <div className="auth-aside-content">
-          <span className="eyebrow eyebrow-light">A better rhythm for growth</span>
-          <h2>Performance is a conversation, not a score.</h2>
-          <p>Bring reviews, progress, and people into focus — all in one thoughtful workspace.</p>
+          <span className="eyebrow eyebrow-light">WorkPulse</span>
+          <h2>Reviews, feedback, and team records in one place.</h2>
+          <p>Bring reviews, progress, and people into focus — in one place.</p>
           <div className="auth-orbit"><span className="orbit-dot dot-one" /><span className="orbit-dot dot-two" /><span className="orbit-dot dot-three" /><div className="orbit-center">W</div></div>
         </div>
-        <span className="auth-aside-foot">Thoughtful reviews. Stronger teams.</span>
+        <span className="auth-aside-foot">Employee reviews and people operations.</span>
       </div>
       <section className="auth-panel">
         <Link href="/" className="auth-panel-brand" aria-label="WorkPulse home"><span className="brand-mark" aria-hidden="true" /><span>WorkPulse</span></Link>
         <div className="auth-card">
-          <p className="eyebrow">{isSignup ? "Start your workspace" : "Welcome back"}</p>
-          <h1>{isSignup ? "Make room for growth." : "Good to see you."}</h1>
-          <p className="auth-copy">{isSignup ? "Create your private performance workspace." : "Sign in to continue to your workspace."}</p>
+          <p className="eyebrow">{isSignup ? "Create an account" : "Sign in"}</p>
+          <h1>{isSignup ? "Set up your account" : "Sign in to WorkPulse"}</h1>
+          <p className="auth-copy">{isSignup ? "Use your work email. An administrator can assign your role after setup." : "Use your work email and password."}</p>
 
           {displayError && (
             <div className="form-alert form-alert-error" role="alert">
@@ -195,7 +202,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
           )}
 
           <form className="auth-form" onSubmit={handleSubmit}>
-            {isSignup && <label className="field"><span>Your name</span><input name="name" autoComplete="name" placeholder="Jordan Lee" required /></label>}
+            {isSignup && <label className="field"><span>Your name</span><input name="name" autoComplete="name" placeholder="Jordan Lee" maxLength={120} required /></label>}
             {isSignup && (
               <label className="field">
                 <span>Create account as</span>
@@ -217,7 +224,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
                   name="email"
                   type="email"
                   autoComplete="email"
-                  placeholder="you@company.com"
+                  placeholder="you@company.com" maxLength={254}
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
                   required
@@ -232,7 +239,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
                   name="password"
                   type={showPassword ? "text" : "password"}
                   autoComplete={isSignup ? "new-password" : "current-password"}
-                  placeholder={isSignup ? "At least 8 characters" : "Enter your password"}
+                  placeholder={isSignup ? "At least 8 characters" : "Enter your password"} maxLength={128}
                   minLength={8}
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
@@ -252,7 +259,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
           </form>
 
           <p className="auth-switch">{isSignup ? "Already have an account?" : "New to WorkPulse?"} <Link href={isSignup ? "/auth/login" : "/auth/sign-up"}>{isSignup ? "Sign in" : "Create an account"}</Link></p>
-          <p className="auth-legal">Your workspace is private to your account. Ask an administrator if you need access.</p>
+          <p className="auth-legal">Need access? Contact your administrator.</p>
         </div>
       </section>
     </main>
