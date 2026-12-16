@@ -35,7 +35,7 @@ type NavItem = {
 
 const ALL_ROLES: readonly UserRole[] = ["admin", "hr", "manager", "employee"];
 const PEOPLE_ROLES: readonly UserRole[] = ["admin", "hr", "manager"];
-/** Department tasks are a manager â†” employee workflow; admin/HR are excluded. */
+/** Department tasks are a manager-employee workflow; admin/HR are excluded. */
 const TASK_ROLES: readonly UserRole[] = ["manager", "employee"];
 const HR_ROLES: readonly UserRole[] = ["hr"];
 
@@ -44,9 +44,9 @@ const navigation: NavItem[] = [
   { href: "/employees", label: "Employees", icon: Users, roles: PEOPLE_ROLES },
   { href: "/recruitment", label: "Recruitment", icon: Briefcase, roles: HR_ROLES },
   { href: "/tasks", label: "Tasks", icon: ListChecks, roles: TASK_ROLES },
-  { href: "/cycles", label: "Review cycles", icon: CalendarDays, roles: ALL_ROLES },
-  { href: "/assessments", label: "Assessments", icon: ClipboardCheck, roles: ALL_ROLES },
-  { href: "/reviews", label: "Review hub", icon: Activity, roles: ALL_ROLES },
+  { href: "/my-reviews", label: "My Reviews", icon: ClipboardCheck, roles: ["employee"] },
+  { href: "/team-reviews", label: "Team Reviews", icon: ClipboardCheck, roles: ["manager"] },
+  { href: "/review-management", label: "Review Management", icon: ClipboardCheck, roles: ["hr"] },
   { href: "/attendance", label: "Attendance", icon: Clock3, roles: ALL_ROLES },
   { href: "/profile", label: "My profile", icon: UserRound, roles: ALL_ROLES },
   { href: "/settings", label: "Settings", icon: Cog, roles: ALL_ROLES },
@@ -312,7 +312,7 @@ export function WorkspaceShell({
                   disabled={signingOut}
                 >
                   <LogOut size={16} aria-hidden="true" />
-                  {signingOut ? "Signing outâ€¦" : "Sign out"}
+                  {signingOut ? "Signing out..." : "Sign out"}
                 </button>
               </div>
             )}
@@ -360,7 +360,7 @@ export function WorkspaceShell({
         <footer className="workspace-footer">
           <Link href="/dashboard">WorkPulse</Link>
           <span>Performance with purpose</span>
-          <span>Â© {new Date().getFullYear()} WorkPulse</span>
+          <span>© {new Date().getFullYear()} WorkPulse</span>
         </footer>
       </div>
     </div>

@@ -6,6 +6,7 @@ import useSWR from "swr";
 import { Activity, AlertCircle, ArrowRight, ArrowUpRight, CalendarDays, Check, CirclePlus, ClipboardCheck, Clock3, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
 import { useWorkspaceRole, useWorkspaceUserId } from "@/components/workspace-user";
 import { ManagerDashboard } from "@/components/manager-dashboard";
+import { ReviewWorkspace } from "@/components/review-workspace";
 import { AdminDashboard } from "@/components/admin-dashboard";
 import { HrDashboard } from "@/components/hr-dashboard";
 import { ReviewHub } from "@/components/review-hub";
@@ -61,8 +62,9 @@ type Confirmation = {
 const EMPTY_EMPLOYEES: Employee[] = [];
 const EMPTY_CYCLES: Cycle[] = [];
 const EMPTY_ASSESSMENTS: Assessment[] = [];
+const EMPLOYEE_ROSTER_LIMIT = 399;
 
-export type WorkspaceSection = "dashboard" | "employees" | "cycles" | "assessments" | "reviews";
+export type WorkspaceSection = "dashboard" | "employees" | "cycles" | "assessments" | "reviews" | "my-reviews" | "team-reviews" | "review-management";
 
 const pageContent: Record<WorkspaceSection, { eyebrow: string; title: string; description: string }> = {
   dashboard: { eyebrow: "YOUR WORKSPACE", title: "A clearer view of performance.", description: "Keep your people, review cycles, and conversations moving forward." },
@@ -70,6 +72,9 @@ const pageContent: Record<WorkspaceSection, { eyebrow: string; title: string; de
   cycles: { eyebrow: "REVIEW CADENCE", title: "Make every review count.", description: "Plan review windows and bring a consistent rhythm to growth." },
   assessments: { eyebrow: "REVIEW RECORDS", title: "Turn feedback into forward motion.", description: "Capture thoughtful assessments and keep a clear record of progress." },
   reviews: { eyebrow: "REVIEW GOVERNANCE", title: "Run fair, complete review cycles.", description: "Configure cycles, monitor completion, calibrate ratings, and manage approvals and outcomes." },
+  "my-reviews": { eyebrow: "MY REVIEWS", title: "My reviews", description: "See what to do now, submit your self-review, and track your final result." },
+  "team-reviews": { eyebrow: "TEAM REVIEWS", title: "Team reviews", description: "Evaluate your direct reports and keep track of your own review." },
+  "review-management": { eyebrow: "REVIEW MANAGEMENT", title: "Review management", description: "Set up cycles, monitor evaluations, calibrate fairly, and release results." },
 };
 
 const employeePageContent: Record<WorkspaceSection, { eyebrow: string; title: string; description: string }> = {
@@ -78,6 +83,9 @@ const employeePageContent: Record<WorkspaceSection, { eyebrow: string; title: st
   cycles: { eyebrow: "REVIEW CADENCE", title: "Your review timeline.", description: "Follow the review windows that include you." },
   assessments: { eyebrow: "YOUR FEEDBACK", title: "Your review history.", description: "Reflect on the feedback and scores shared with you." },
   reviews: { eyebrow: "MY REVIEW CYCLE", title: "Your review tasks and outcomes.", description: "Complete self/peer feedback, track progress, and acknowledge released reviews." },
+  "my-reviews": { eyebrow: "MY REVIEWS", title: "My reviews", description: "See what to do now, submit your self-review, and track your final result." },
+  "team-reviews": { eyebrow: "TEAM REVIEWS", title: "Team reviews", description: "Evaluate your direct reports and keep track of your own review." },
+  "review-management": { eyebrow: "REVIEW MANAGEMENT", title: "Review management", description: "Set up cycles, monitor evaluations, calibrate fairly, and release results." },
 };
 
 const managerPageContent: Record<WorkspaceSection, { eyebrow: string; title: string; description: string }> = {
@@ -86,6 +94,9 @@ const managerPageContent: Record<WorkspaceSection, { eyebrow: string; title: str
   cycles: { eyebrow: "REVIEW CADENCE", title: "Your review timeline.", description: "Follow the review windows that shape your team's feedback." },
   assessments: { eyebrow: "TEAM REVIEWS", title: "Your department's feedback.", description: "See the reviews recorded for the people in your department." },
   reviews: { eyebrow: "TEAM REVIEWS", title: "Guide your team through reviews.", description: "Complete manager reviews, track completion, and support fair calibration." },
+  "my-reviews": { eyebrow: "MY REVIEWS", title: "My reviews", description: "See what to do now, submit your self-review, and track your final result." },
+  "team-reviews": { eyebrow: "TEAM REVIEWS", title: "Team reviews", description: "Evaluate your direct reports and keep track of your own review." },
+  "review-management": { eyebrow: "REVIEW MANAGEMENT", title: "Review management", description: "Set up cycles, monitor evaluations, calibrate fairly, and release results." },
 };
 
 // API fetcher. A 401/403 is a real authorization failure and must surface to
@@ -191,6 +202,10 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
   const canManageData = role === "admin" || role === "hr";
   const { data, error, isLoading, mutate } = useSWR<WorkspaceData>(userId ? ["workpulse-workspace", userId, role] : null, loadWorkspaceData, { revalidateOnFocus: false });
   const [query, setQuery] = useState("");
+  const [departmentFilter, setDepartmentFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [employeeSort, setEmployeeSort] = useState<"employee_id" | "name" | "recent">("employee_id");
+  const [employeePage, setEmployeePage] = useState(1);
   const [employeeEditor, setEmployeeEditor] = useState<Employee | null | false>(false);
   const [cycleEditor, setCycleEditor] = useState(false);
   const [assessmentEditor, setAssessmentEditor] = useState(false);
@@ -247,6 +262,7 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
       } else {
         await apiCall('create-employee', values);
         setNotice({ tone: "success", message: "Employee added to your workspace." });
+        setEmployeePage(1);
       }
       await mutate();
       setEmployeeEditor(false);
@@ -255,8 +271,8 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
       setNotice({
         tone: "error",
         message: message.includes("already exists")
-          ? "That employee ID is already in use."
-          : "We couldn't save this employee. Check the details and try again.",
+          ? "That employee ID, name, or email is already in use."
+          : message || "We couldn't save this employee. Check the details and try again.",
       });
     }
   }
@@ -357,7 +373,29 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
   const employees = data?.employees ?? EMPTY_EMPLOYEES;
   const cycles = data?.cycles ?? EMPTY_CYCLES;
   const assessments = data?.assessments ?? EMPTY_ASSESSMENTS;
-  const filteredEmployees = useMemo(() => employees.filter((employee) => `${employee.full_name} ${employee.employee_code} ${employee.department} ${employee.job_title}`.toLowerCase().includes(query.toLowerCase())), [employees, query]);
+  const departments = useMemo(
+    () => [...new Set(employees.map((employee) => employee.department).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [employees]
+  );
+  const filteredEmployees = useMemo(() => {
+    const search = query.trim().toLocaleLowerCase();
+    return employees
+      .filter((employee) =>
+        (departmentFilter === "all" || employee.department === departmentFilter) &&
+        (statusFilter === "all" || employee.status === statusFilter) &&
+        (!search || `${employee.full_name} ${employee.employee_code} ${employee.email} ${employee.department} ${employee.job_title}`.toLocaleLowerCase().includes(search))
+      )
+      .sort((a, b) => {
+        if (employeeSort === "name") return a.full_name.localeCompare(b.full_name, "en", { sensitivity: "base" });
+        if (employeeSort === "recent") return (b.created_at ?? "").localeCompare(a.created_at ?? "");
+        return a.employee_code.localeCompare(b.employee_code, "en", { numeric: true, sensitivity: "base" });
+      });
+  }, [employees, query, departmentFilter, statusFilter, employeeSort]);
+  const pageSize = 25;
+  const pageCount = Math.max(1, Math.ceil(filteredEmployees.length / pageSize));
+  const currentPage = Math.min(employeePage, pageCount);
+  const visibleEmployees = filteredEmployees.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const activeEmployeeCount = employees.filter((employee) => employee.status === "Active").length;
   const employeeMap = useMemo(() => new Map(employees.map((employee) => [employee.id, employee])), [employees]);
   const cycleMap = useMemo(() => new Map(cycles.map((cycle) => [cycle.id, cycle])), [cycles]);
   const averageScore = data?.performanceSummary
@@ -367,10 +405,10 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
 
   return (
     <>
-      {!(section === "dashboard" && (role === "admin" || role === "super_admin" || role === "hr" || role === "manager")) && (
+      {!(section === "dashboard" && (role === "admin" || role === "super_admin" || role === "hr" || role === "manager")) && !["my-reviews","team-reviews","review-management","reviews","cycles","assessments"].includes(section) && (
       <section className="page-heading">
         <div><p className="eyebrow">{content.eyebrow}</p><h1>{content.title}</h1><p>{content.description}</p></div>
-        {canManageData && section !== "dashboard" && <button type="button" className="button button-primary" onClick={() => section === "employees" ? setEmployeeEditor(null) : section === "cycles" ? setCycleEditor(true) : setAssessmentEditor(true)}><Plus size={17} aria-hidden="true" />{section === "employees" ? "Add employee" : section === "cycles" ? "New review cycle" : "New assessment"}</button>}
+        {canManageData && section !== "dashboard" && <button type="button" className="button button-primary" disabled={section === "employees" && employees.length >= EMPLOYEE_ROSTER_LIMIT} title={section === "employees" && employees.length >= EMPLOYEE_ROSTER_LIMIT ? "The employee roster is at its 399-person limit." : undefined} onClick={() => section === "employees" ? setEmployeeEditor(null) : section === "cycles" ? setCycleEditor(true) : setAssessmentEditor(true)}><Plus size={17} aria-hidden="true" />{section === "employees" ? "Add employee" : section === "cycles" ? "New review cycle" : "New assessment"}</button>}
       </section>
       )}
 
@@ -397,28 +435,29 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
           )}
           {section === "employees" && <>
             {canManageData && employeeEditor !== false && <EmployeeEditor employee={employeeEditor || undefined} onCancel={() => setEmployeeEditor(false)} onSubmit={saveEmployee} />}
+            <section className="employee-summary" aria-label="Employee roster summary">
+              <article className="employee-summary-card"><span>Total roster</span><strong>{employees.length}</strong><small>Maximum 399 employees</small></article>
+              <article className="employee-summary-card"><span>Active</span><strong>{activeEmployeeCount}</strong><small>{employees.length ? Math.round((activeEmployeeCount / employees.length) * 100) : 0}% of roster</small></article>
+              <article className="employee-summary-card"><span>Departments</span><strong>{departments.length}</strong><small>Across the current roster</small></article>
+            </section>
             <section className="panel">
-              <div className="panel-toolbar"><div><h2>Team directory</h2><p>{employees.length} {employees.length === 1 ? "person" : "people"} in your workspace</p></div><label className="search-field"><Search size={16} /><span className="sr-only">Search employees</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search people" /></label></div>
-              {filteredEmployees.length ? <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>DEPARTMENT</th><th>ROLE</th><th>STATUS</th><th>AVG SCORE</th><th>START DATE</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{filteredEmployees.map((employee) => <tr key={employee.id}><td data-label="Employee"><div className="person-cell"><span className="person-avatar">{initials(employee.full_name)}</span><span><strong>{employee.full_name}</strong><small>{employee.employee_code}  · {employee.email}</small></span></div></td><td data-label="Department">{employee.department}</td><td data-label="Role">{employee.job_title}</td><td data-label="Status"><span className={`status-pill ${employee.status === "Active" ? "status-active" : employee.status === "On leave" ? "status-pending" : "status-muted"}`}><i />{employee.status}</span></td><td data-label="Avg score">{employee.average_score == null ? <span className="muted">— No reviews yet</span> : <span className={`score-value ${scoreTone(Number(employee.average_score))}`}>{Number(employee.average_score).toFixed(1)} <small className="muted">({employee.review_count ?? 0})</small></span>}</td><td data-label="Start date">{formatDate(employee.hire_date)}</td><td data-label="Actions">{canManageData && <div className="row-actions"><button className="icon-button" type="button" aria-label={`Edit ${employee.full_name}`} onClick={() => setEmployeeEditor(employee)}><Pencil size={15} /></button><button className="icon-button icon-danger" type="button" aria-label={`Remove ${employee.full_name}`} onClick={() => requestRemoveEmployee(employee)}><Trash2 size={15} /></button></div>}</td></tr>)}</tbody></table></div> : <EmptyState title={query ? "No people match that search" : "Your directory starts here"} copy={query ? "Try another name, employee ID, or department." : "Add your first employee to bring your team into focus."} action={!query && canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setEmployeeEditor(null)}><Plus size={15} />Add employee</button> : undefined} />}
+              <div className="panel-toolbar employee-directory-heading"><div><h2>Team directory</h2><p>{filteredEmployees.length} shown of {employees.length} employees</p></div></div>
+              <div className="employee-controls">
+                <label className="directory-filter"><span>Department</span><select value={departmentFilter} onChange={(event) => { setDepartmentFilter(event.target.value); setEmployeePage(1); }}><option value="all">All departments</option>{departments.map((department) => <option key={department} value={department}>{department}</option>)}</select></label>
+                <label className="directory-filter"><span>Status</span><select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setEmployeePage(1); }}><option value="all">All statuses</option><option value="Active">Active</option><option value="On leave">On leave</option><option value="Inactive">Inactive</option></select></label>
+                <label className="directory-filter"><span>Sort by</span><select value={employeeSort} onChange={(event) => { setEmployeeSort(event.target.value as typeof employeeSort); setEmployeePage(1); }}><option value="employee_id">Employee ID (A-Z)</option><option value="name">Name (A-Z)</option><option value="recent">Recently added</option></select></label>
+                <label className="search-field employee-search"><Search size={16} aria-hidden="true" /><span className="sr-only">Search employees by name, ID, email, department, or role</span><input value={query} onChange={(event) => { setQuery(event.target.value); setEmployeePage(1); }} placeholder="Search name, ID, email, role" /></label>
+                {(query || departmentFilter !== "all" || statusFilter !== "all") && <button type="button" className="button button-outline button-sm employee-clear-filters" onClick={() => { setQuery(""); setDepartmentFilter("all"); setStatusFilter("all"); setEmployeePage(1); }}>Clear filters</button>}
+              </div>
+              {visibleEmployees.length ? <>
+                <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>DEPARTMENT</th><th>ROLE</th><th>STATUS</th><th>AVG SCORE</th><th>START DATE</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{visibleEmployees.map((employee) => <tr key={employee.id}><td data-label="Employee"><div className="person-cell"><span className="person-avatar">{initials(employee.full_name)}</span><span><strong>{employee.full_name}</strong><small>{employee.employee_code} · {employee.email || "Email not provided"}</small></span></div></td><td data-label="Department">{employee.department || "Department not set"}</td><td data-label="Role">{employee.job_title || "Team Member"}</td><td data-label="Status"><span className={`status-pill ${employee.status === "Active" ? "status-active" : employee.status === "On leave" ? "status-pending" : "status-muted"}`}><i />{employee.status}</span></td><td data-label="Avg score">{employee.average_score == null ? <span className="muted">— No reviews yet</span> : <span className={`score-value ${scoreTone(Number(employee.average_score))}`}>{Number(employee.average_score).toFixed(1)} <small className="muted">({employee.review_count ?? 0})</small></span>}</td><td data-label="Start date">{employee.hire_date ? formatDate(employee.hire_date) : "Date not provided"}</td><td data-label="Actions">{canManageData && <div className="row-actions"><button className="icon-button" type="button" title={`Edit ${employee.full_name}`} aria-label={`Edit ${employee.full_name}`} onClick={() => setEmployeeEditor(employee)}><Pencil size={15} /></button><button className="icon-button icon-danger" type="button" title={`Delete ${employee.full_name}`} aria-label={`Delete ${employee.full_name}`} onClick={() => requestRemoveEmployee(employee)}><Trash2 size={15} /></button></div>}</td></tr>)}</tbody></table></div>
+                <div className="employee-pagination"><span>Showing {(currentPage - 1) * pageSize + 1}-{Math.min(currentPage * pageSize, filteredEmployees.length)} of {filteredEmployees.length}</span><div><button type="button" className="button button-outline button-sm" disabled={currentPage <= 1} onClick={() => setEmployeePage(currentPage - 1)}>Previous</button><span>Page {currentPage} of {pageCount}</span><button type="button" className="button button-outline button-sm" disabled={currentPage >= pageCount} onClick={() => setEmployeePage(currentPage + 1)}>Next</button></div></div>
+              </> : <EmptyState title={employees.length ? "No employees match these filters" : "Your directory starts here"} copy={employees.length ? "Try a different search or clear the selected filters." : "Add your first employee to bring your team into focus."} action={!employees.length && canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setEmployeeEditor(null)}><Plus size={15} />Add employee</button> : undefined} />}
             </section>
           </>}
-          {section === "cycles" && <>
-            {canManageData && cycleEditor && <CycleEditor onCancel={() => setCycleEditor(false)} onSubmit={saveCycle} />}
-            <section className="panel"><div className="panel-toolbar"><div><h2>Review cadence</h2><p>{cycles.length} {cycles.length === 1 ? "cycle" : "cycles"} created</p></div><span className="panel-icon"><CalendarDays size={19} /></span></div>
-              {cycles.length ? <div className="cycle-list">{cycles.map((cycle) => <article key={cycle.id} className="cycle-row"><div className="cycle-icon"><CalendarDays size={18} /></div><div className="cycle-info"><h3>{cycle.name}</h3><p>{formatDate(cycle.starts_on)} — {formatDate(cycle.ends_on)}</p><small>{assessments.filter((assessment) => assessment.cycle_id === cycle.id).length} assessments</small></div>{canManageData ? <><select aria-label={`Change ${cycle.name} status`} className={`cycle-status-select cycle-${cycle.status.toLowerCase()}`} value={cycle.status} onChange={(event) => updateCycleStatus(cycle, event.target.value as Cycle["status"])}><option>Draft</option><option>Active</option><option>Completed</option></select><button className="icon-button icon-danger" type="button" aria-label={`Delete ${cycle.name}`} onClick={() => requestRemoveCycle(cycle)}><Trash2 size={16} /></button></> : <span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Draft" ? "status-pending" : "status-muted"}`}><i />{cycle.status}</span>}</article>)}</div> : <EmptyState title="Set a steady review rhythm" copy={canManageData ? "Create a review cycle to give feedback a clear timeline." : "Your cycles will appear here once your HR partner sets them up."} action={canManageData ? <button type="button" className="button button-primary button-sm" onClick={() => setCycleEditor(true)}><Plus size={15} />Create a cycle</button> : undefined} />}
-            </section>
-          </>}
-          {section === "reviews" && <ReviewHub cycles={cycles} employees={employees} />}
-          {section === "assessments" && <>
-            {canManageData && assessmentEditor && <AssessmentEditor employees={employees} cycles={cycles.filter((cycle) => cycle.status !== "Completed")} onCancel={() => setAssessmentEditor(false)} onSubmit={saveAssessment} />}
-            <section className="panel"><div className="panel-toolbar"><div><h2>Assessment history</h2><p>{assessments.length} {assessments.length === 1 ? "review" : "reviews"} recorded</p></div><span className="panel-icon"><ClipboardCheck size={19} /></span></div>
-              {assessments.length ? (
-                <div className="table-wrap"><table><thead><tr><th>EMPLOYEE</th><th>REVIEW CYCLE</th><th>SCORE</th><th>REVIEWER</th><th>FEEDBACK</th><th>DATE</th></tr></thead><tbody>{assessments.map((assessment) => { const employee = employeeMap.get(assessment.employee_id); const cycle = cycleMap.get(assessment.cycle_id); return <tr key={assessment.id}><td data-label="Employee"><div className="person-cell"><span className="person-avatar">{initials(employee?.full_name ?? "Unknown")}</span><span><strong>{employee?.full_name ?? "Employee removed"}</strong><small>{employee?.employee_code ?? "Review record"}</small></span></div></td><td data-label="Review cycle">{cycle?.name ?? "Cycle removed"}</td><td data-label="Score"><span className={`score-value ${scoreTone(Number(assessment.overall_score))}`}>{Number(assessment.overall_score).toFixed(1)}</span></td><td data-label="Reviewer">{assessment.reviewer}</td><td data-label="Feedback"><span className="feedback-summary" title={assessment.feedback}>{assessment.feedback || "No written feedback"}</span></td><td data-label="Date">{formatDate(assessment.created_at)}</td></tr>; })}</tbody></table></div>
-              ) : (
-                <EmptyState title="Make space for meaningful feedback" copy="Your assessment history will be ready when you complete your first review." action={canManageData ? (employees.length && cycles.length ? <button type="button" className="button button-primary button-sm" onClick={() => setAssessmentEditor(true)}><Plus size={15} />Start an assessment</button> : <Link className="button button-outline button-sm" href={employees.length ? "/cycles" : "/employees"}>Set up a review cycle<ArrowRight size={15} /></Link>) : undefined} />
-              )}
-            </section>
-          </>}
+          {["cycles", "assessments", "reviews", "my-reviews", "team-reviews", "review-management"].includes(section) && (
+            <ReviewWorkspace section={section} cycles={cycles} employees={employees} assessments={assessments} employeeMap={employeeMap} cycleMap={cycleMap} />
+          )}
         </>
       )}
       {confirmation && (
