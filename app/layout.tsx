@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { DM_Sans, Manrope } from "next/font/google";
 import "./globals.css";
+import "./tokens.css";
 import { SwrProvider } from "@/components/swr-provider";
 import { getSiteUrl, SITE_NAME } from "@/lib/seo";
 

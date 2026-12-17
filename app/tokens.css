@@ -1,0 +1,124 @@
+/* Hallmark · redesign: WorkPulse · idea: "Work performance shown plainly, one green signal" · vibe: "grounded, human-crafted, tight" · look: off-white paper / warm-gray ink / deep green accent / DM Sans + Manrope · hero: Settled, headline left-aligned, one sentence, two actions · custom · mode: redesign · depth: full · scope: site */
+/* Hallmark · pre-emit critique: P4 H4 E4 S5 R5 V4 · weakest: S · led with the roster table instead of a single statement; fixed by making each screen one strong thing */
+/* Hallmark · answered F15 · one primary button style, one container width, one column gap below hero, one radius per nesting level, centred groups never outnumber left-aligned */
+/* Hallmark · waive 54 · eyebrow retained only where it names a destination tab (nav/tab label legal) */
+
+/* Tokens — every colour and font lives here; nothing literal past this block. */
+:root {
+  color-scheme: light;
+
+  /* Type */
+  --font-body: var(--font-dm-sans);
+  --font-display: var(--font-manrope);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Scale — body 16px on a 1.25 ratio */
+  --text-body: 16px;
+  --text-label: 13px;
+  --text-small: 12px;
+  --text-title: 20px;
+  --text-section: 28px;
+  --text-display: clamp(32px, 5vw, 56px);
+
+  /* Space */
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+
+  /* Colour — OKLCH, off-white paper, warm grays, deep green anchor */
+  --color-paper: oklch(0.982 0.006 150);
+  --color-paper-2: oklch(0.955 0.008 150);
+  --color-paper-3: oklch(0.91 0.01 150);
+  --color-surface: oklch(1 0 0);
+  --color-ink: oklch(0.22 0.008 150);
+  --color-ink-soft: oklch(0.42 0.008 150);
+  --color-muted: oklch(0.55 0.008 150);
+  --color-line: oklch(0.88 0.008 150);
+  --color-line-strong: oklch(0.8 0.008 150);
+
+  /* Accent — deep WorkPulse green, a signal under 5% of viewport */
+  --color-accent: oklch(0.36 0.17 160);
+  --color-accent-ink: oklch(0.96 0.02 160);
+  --color-accent-pale: oklch(0.97 0.01 160);
+  --color-focus: oklch(0.36 0.17 160);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.25, 1, 0.5, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+
+  /* Radius — one per level */
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 12px;
+
+  /* Shadow — one only */
+  --shadow: 0 1px 2px oklch(20% 0.01 150 / 0.06);
+
+  /* Z levels */
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+}
+
+html, body {
+  overflow-x: clip;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  max-width: 100%;
+}
+
+body {
+  margin: 0;
+  color: var(--color-ink);
+  font-family: var(--font-body), ui-sans-serif, system-ui, sans-serif;
+  font-size: var(--text-body);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  background: var(--color-paper);
+}
+
+img, svg, video, canvas {
+  max-width: 100%;
+  display: block;
+}
+
+button, input, select, textarea {
+  font: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

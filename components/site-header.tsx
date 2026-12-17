@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ArrowRight, Menu, X } from "lucide-react";
+import { AnimatedBackground } from "@/components/core/animated-background";
 
 const links = [
   { href: "/#features", label: "Features" },
@@ -71,7 +72,13 @@ export function SiteHeader() {
 
           <nav className="site-nav" aria-label="Primary navigation">
             {links.map((link) => (
-              <Link key={link.href} href={link.href}>
+              <Link key={link.href} href={link.href} className="nav-link-wrap">
+                <AnimatedBackground
+                  enableHover
+                  type="spring"
+                  bounce={0.2}
+                  duration={0.3}
+                />
                 {link.label}
               </Link>
             ))}

@@ -4,6 +4,8 @@ import { WorkspaceView, type WorkspaceSection } from "@/components/workspace-vie
 import { requirePageRole } from "@/lib/auth/dal";
 import { pageMetadata } from "@/lib/seo";
 
+export const dynamic = 'force-dynamic';
+
 const sections = new Set<string>(["employees", "cycles", "assessments", "reviews", "my-reviews", "team-reviews", "review-management"]);
 
 const sectionMetadata: Record<string, { title: string; description: string }> = {
