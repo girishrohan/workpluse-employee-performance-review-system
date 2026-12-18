@@ -111,7 +111,15 @@ function resolveDatabaseTarget(): { url: string; authToken?: string } {
 
   let targetPath: string;
   if (isVercel) {
-    // Vercel serverless environment: root filesystem is read-only, writable space is /tmp
+    // Vercel serverless environment: root filesystem is read-only, writable space is /tmp.
+    // /tmp is EPHEMERAL — wiped between cold starts. A file-backed database there
+    // cannot persist employee writes across invocations. Production REQUIRES
+    // TURSO_DATABASE_URL + TURSO_AUTH_TOKEN (a hosted Turso database).
+    if (!tursoUrl) {
+      const hint = 'Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in Vercel project settings (create a free database at https://turso.tech).';
+      console.error('[Database] TURSO_DATABASE_URL is required on Vercel. The filesystem is ephemeral: /tmp/workpulse.db is wiped between cold starts, so employee writes will not persist. ' + hint);
+      throw new Error('TURSO_DATABASE_URL is required on Vercel for persistent employee data. ' + hint);
+    }
     targetPath = '/tmp/workpulse.db';
     if (!existsSync(/* turbopackIgnore: true */ targetPath)) {
       if (existsSync(/* turbopackIgnore: true */ bundledDbPath)) {
@@ -573,11 +581,6 @@ async function migrateEmployeeRoster(db: Database): Promise<void> {
 
     if (retainedIds.length) {
       const placeholders = retainedIds.map(() => '?').join(', ');
-      await tx.run(
-        `DELETE FROM employees WHERE employee_id NOT IN (${placeholders})`,
-        ...retainedIds
-      );
-
       const columns = await tx.all<{ name: string }[]>('PRAGMA table_info(employees)');
       const columnNames = new Set(columns.map((column) => column.name));
       const designationFallback = columnNames.has('designation')
@@ -635,7 +638,8 @@ async function migrateEmployeeRoster(db: Database): Promise<void> {
         );
       }
     } else if (employeeRows.length) {
-      await tx.run('DELETE FROM employees');
+      // No valid rows to retain; leave the table as-is rather than deleting
+      // user-added employees. Seeding will add sample rows idempotently.
     }
 
     await tx.run(

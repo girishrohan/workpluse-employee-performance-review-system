@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { useMemo, useState, type FormEvent } from "react";
 import useSWR from "swr";
 import { Activity, AlertCircle, ArrowRight, ArrowUpRight, CalendarDays, Check, CirclePlus, ClipboardCheck, Clock3, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react";
@@ -199,6 +200,7 @@ function initials(name: string) { return name.split(/\s+/).filter(Boolean).slice
 export function WorkspaceView({ section }: { section: WorkspaceSection }) {
   const userId = useWorkspaceUserId();
   const role = useWorkspaceRole();
+  const router = useRouter();
   const canManageData = role === "admin" || role === "hr";
   const { data, error, isLoading, mutate } = useSWR<WorkspaceData>(userId ? ["workpulse-workspace", userId, role] : null, loadWorkspaceData, { revalidateOnFocus: false });
   const [query, setQuery] = useState("");
@@ -265,6 +267,7 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
         setEmployeePage(1);
       }
       await mutate();
+      await router.refresh();
       setEmployeeEditor(false);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
@@ -281,6 +284,7 @@ export function WorkspaceView({ section }: { section: WorkspaceSection }) {
     try {
       await apiDelete('employee', employee.id);
       await mutate();
+      await router.refresh();
       setNotice({ tone: "success", message: "Employee removed." });
     } catch {
       setNotice({

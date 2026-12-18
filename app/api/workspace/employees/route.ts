@@ -3,6 +3,8 @@ import { getDb, insertEmployee, type Database } from '@/lib/db/client';
 import { requireApiUser } from '@/lib/auth/api-guard';
 import { getDataScope, employeeScopeSql } from '@/lib/auth/scope';
 
+export const dynamic = 'force-dynamic';
+
 // Ensure employees table exists
 async function ensureTable(db: Database) {
   await db.run(`

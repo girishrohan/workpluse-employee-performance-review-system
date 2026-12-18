@@ -1112,3 +1112,270 @@ th, td { white-space: normal; }
   color: #fff;
   border-color: #0e7a6d;
 }
+
+/* Team Attendance (Admin) redesign */
+.ta-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 0 12px;
+}
+.ta-header h1 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.ta-header p {
+  margin: 0;
+  font-size: 13px;
+  color: #6b7280;
+}
+.ta-header-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ta-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.ta-card {
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 16px;
+  background: #fff;
+}
+.ta-card-label {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #6b7280;
+  margin-bottom: 6px;
+}
+.ta-card-value {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #111827;
+  margin-bottom: 4px;
+}
+.ta-card-foot {
+  font-size: 11px;
+  color: #6b7280;
+}
+.ta-card-present .ta-card-value { color: #15803d; }
+.ta-card-late .ta-card-value { color: #d97706; }
+.ta-card-absent .ta-card-value { color: #dc2626; }
+.ta-card-leave .ta-card-value { color: #7c3aed; }
+
+.ta-filter-bar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+  border-bottom: 1px solid #e5e7eb;
+  padding-bottom: 12px;
+}
+.ta-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ta-filter-group.ta-filter-search {
+  flex-direction: row;
+  align-items: center;
+}
+.ta-filter-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #6b7280;
+}
+.ta-filter-group input,
+.ta-filter-group select {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #fff;
+  color: #111827;
+  font-size: 13px;
+  font-weight: 500;
+}
+.ta-filter-group input:focus,
+.ta-filter-group select:focus {
+  border-color: #0e7a6d;
+  outline: none;
+}
+.ta-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #fff;
+  padding: 0 8px;
+  width: 100%;
+}
+.ta-search-wrap input {
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 6px 4px;
+  font-size: 13px;
+  font-weight: 500;
+  width: 100%;
+}
+
+.ta-roster-panel {
+  margin-top: 0;
+}
+.ta-roster-head {
+  padding: 16px 20px 12px;
+  border-bottom: none;
+}
+.ta-roster-head h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.ta-roster-head p {
+  margin: 0;
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.ta-leave-panel {
+  margin-top: 20px;
+}
+.ta-leave-head {
+  padding: 16px 20px 12px;
+  border-bottom: none;
+}
+.ta-leave-head h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.ta-leave-head p {
+  margin: 0;
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.ta-person-cell {
+  gap: 8px;
+}
+.ta-person-cell .person-avatar {
+  flex-shrink: 0;
+}
+
+.leave-card {
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 16px;
+  background: #fff;
+  margin-bottom: 12px;
+}
+.leave-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.leave-card-meta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.leave-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #f3f4f6;
+  color: #374151;
+  font-size: 11px;
+  font-weight: 600;
+}
+.leave-chip-type {
+  background: #dcfce7;
+  color: #15803d;
+}
+.leave-card-reason {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: #374151;
+}
+.leave-card-actions {
+  display: flex;
+  gap: 8px;
+}
+.reviewed-mark {
+  font-size: 11px;
+  color: #6b7280;
+}
+
+@media (max-width: 900px) {
+  .ta-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ta-filter-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ta-filter-group {
+    width: 100%;
+  }
+  .ta-filter-group.ta-filter-search {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ta-search-wrap {
+    width: 100%;
+  }
+  .ta-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .ta-header-actions {
+    justify-content: flex-end;
+  }
+}
+@media (max-width: 620px) {
+  .ta-summary {
+    grid-template-columns: 1fr;
+  }
+  .ta-roster-head,
+  .ta-leave-head {
+    padding: 16px 16px 12px;
+  }
+  .ta-card {
+    padding: 14px;
+  }
+  .leave-card {
+    padding: 14px;
+  }
+  .leave-card-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .leave-card-meta {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

@@ -5,6 +5,8 @@ import { requireApiUser } from '@/lib/auth/api-guard';
 import { isSystemAdmin } from '@/lib/auth/roles';
 import { getDataScope, employeeScopeSql } from '@/lib/auth/scope';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * Normalize a date-like database value into a valid date string or null.
  * - Accepts `YYYY-MM-DD` date-only strings and full ISO timestamps.

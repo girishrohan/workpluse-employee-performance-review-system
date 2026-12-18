@@ -19,11 +19,12 @@ export function AttendanceWorkspace({
   employeeCode: string | null;
 }) {
   const showTeam = canViewOrgAttendance(role);
-  const [tab, setTab] = useState<Tab>("my");
+  const isAdminOnlyView = role === "admin" || role === "super_admin";
+  const [tab, setTab] = useState<Tab>(isAdminOnlyView ? "team" : "my");
 
   const tabs: Array<{ id: Tab; label: string; icon: typeof CalendarDays; show: boolean }> = [
-    { id: "my", label: "My Attendance", icon: CalendarCheck2, show: true },
-    { id: "leave", label: "Leave Requests", icon: CalendarDays, show: true },
+    { id: "my", label: "My Attendance", icon: CalendarCheck2, show: !isAdminOnlyView },
+    { id: "leave", label: "Leave Requests", icon: CalendarDays, show: !isAdminOnlyView },
     { id: "team", label: "Team Attendance", icon: Users, show: showTeam },
   ];
   const visibleTabs = tabs.filter((t) => t.show);
