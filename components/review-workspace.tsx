@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock3,
+  Cog,
   Download,
   FileText,
   RefreshCw,
@@ -112,10 +113,51 @@ export function ReviewWorkspace({
   }
 
   if (isAdmin) {
+    const cycleStats = cycles.map((cycle) => {
+      const assessmentCount = assessments.filter((a) => a.cycle_id === cycle.id).length;
+      return { ...cycle, assessmentCount };
+    });
+
     return (
       <section className="panel">
-        <div className="panel-toolbar"><div><p className="eyebrow">REVIEWS</p><h2>Private review content is restricted</h2><p>Admins manage users, roles, and system settings. HR owns review cycles, evaluations, calibration, and release.</p></div><span className="panel-icon"><ShieldCheck size={19} /></span></div>
-        <div className="empty-state"><h3>Go to your admin tools</h3><p>Use Employees for directory/org structure, Settings for roles/security, and Dashboard for system operations.</p><div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}><Link className="button button-outline button-sm" href="/employees">Employees</Link><Link className="button button-outline button-sm" href="/settings">Settings</Link></div></div>
+        <div className="panel-toolbar"><div><p className="eyebrow">REVIEW GOVERNANCE</p><h2>Review hub</h2><p>System-wide view of review cycles. Individual scores, feedback, calibration, and release are owned by HR.</p></div></div>
+
+        <section className="panel" style={{ marginTop: 16 }}>
+          <div className="panel-toolbar"><div><h3>Cycle status summary</h3><p>{cycles.length} review cycle{cycles.length !== 1 ? "s" : ""} across the workspace.</p></div></div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 12, padding: "0 20px 20px" }}>
+            {cycleStats.length ? cycleStats.map((cycle) => (
+              <div key={cycle.id} className="panel" style={{ padding: 16, border: "1px solid var(--line)", background: "var(--surface)" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, marginBottom: 8 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, color: "var(--ink)", fontSize: 15 }}>{cycle.name}</div>
+                    <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+                      {cycle.starts_on && cycle.ends_on ? `${new Date(cycle.starts_on).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })} – ${new Date(cycle.ends_on).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : "Date range not set"}
+                    </div>
+                  </div>
+                  <span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Completed" ? "status-muted" : "status-pending"}`}>
+                    <i />{cycle.status}
+                  </span>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line-strong)" }}>
+                  <span style={{ fontSize: 12, color: "var(--muted)" }}>Assessments recorded</span>
+                  <span style={{ fontSize: 18, fontWeight: 800, color: "var(--ink)" }}>{cycle.assessmentCount}</span>
+                </div>
+              </div>
+            )) : (
+              <div className="empty-state" style={{ textAlign: "left", padding: 20 }}>
+                <h3>No review cycles yet</h3><p>HR can create review cycles in Review Management.</p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section className="panel" style={{ marginTop: 16 }}>
+          <div className="panel-toolbar"><div><h3>Quick links</h3><p>Manage people and system settings from here.</p></div></div>
+          <div style={{ display: "flex", gap: 12, padding: "0 20px 20px" }}>
+            <Link className="button button-primary" href="/employees"><Users size={16} aria-hidden="true" /> People</Link>
+            <Link className="button button-outline" href="/settings"><Cog size={16} aria-hidden="true" /> Settings</Link>
+          </div>
+        </section>
       </section>
     );
   }
