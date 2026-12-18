@@ -48,6 +48,13 @@ export function mapParticipant(row: DbRow): ReviewParticipant {
     final_score: asNum(row.final_score),
     outcome_tag: (String(row.outcome_tag ?? "none") as OutcomeTag),
     outcome_note: asText(row.outcome_note),
+    admin_score: asNum(row.admin_score),
+    admin_advice: asText(row.admin_advice),
+    promotion_decision: asText(row.promotion_decision),
+    promoted_role: asText(row.promoted_role),
+    promoted_title: asText(row.promoted_title),
+    manager_score: asNum(row.manager_score),
+    manager_advice: asText(row.manager_advice),
     created_at: asText(row.created_at),
     updated_at: asText(row.updated_at),
   };

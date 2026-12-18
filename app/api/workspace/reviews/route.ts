@@ -121,6 +121,35 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ audits });
     }
 
+    if (action === "task-metrics") {
+      const employeeId = searchParams.get("employee_id") || "";
+      const cycleIdParam = searchParams.get("cycle_id") || "";
+      if (!employeeId || !cycleIdParam) return err("employee_id and cycle_id are required");
+      const cycle = await db.get<{ start_date: string; end_date: string }>("SELECT start_date, end_date FROM performance_periods WHERE period_id = ?", cycleIdParam);
+      if (!cycle) return err("Cycle not found", 404);
+      const tasks = await db.all<any[]>(
+        `SELECT id, title, status, priority, due_date, completed_at FROM tasks
+         WHERE assigned_to_employee_id = ? AND due_date >= ? AND due_date <= ?
+         ORDER BY due_date ASC`,
+        employeeId, cycle.start_date, cycle.end_date
+      );
+      const total = tasks.length;
+      const completed = tasks.filter((t) => t.status === "completed").length;
+      const overdue = tasks.filter((t) => t.status !== "completed" && t.due_date < new Date().toISOString().slice(0, 10)).length;
+      const inProgress = tasks.filter((t) => t.status === "in_progress").length;
+      const pending = tasks.filter((t) => t.status === "pending").length;
+      return NextResponse.json({
+        cycle_id: cycleIdParam, employee_id: employeeId,
+        total_tasks: total,
+        completed_tasks: completed,
+        overdue_tasks: overdue,
+        in_progress_tasks: inProgress,
+        pending_tasks: pending,
+        completion_rate: total > 0 ? Math.round((completed / total) * 100) : 0,
+        tasks,
+      });
+    }
+
     if (action === "export") {
       if (!cycleId) return err("cycle_id is required");
       if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
@@ -306,6 +335,69 @@ export async function POST(request: NextRequest) {
     if (action === "set-outcome") {
       if (!["admin","hr"].includes(auth.session.role)) return err("Forbidden", 403);
       await setOutcome(db, String(body.participant_id||""), String(body.outcome_tag||"none") as any, body.outcome_note ? String(body.outcome_note) : null, actor);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === "submit-admin-review") {
+      if (!["admin","super_admin"].includes(auth.session.role)) return err("Forbidden", 403);
+      const participantId = String(body.participant_id || "");
+      const adminScore = body.admin_score === null || body.admin_score === undefined || body.admin_score === "" ? null : Number(body.admin_score);
+      const adminAdvice = String(body.admin_advice || "").trim();
+      const promotionDecision = String(body.promotion_decision || "keep_current");
+      const promotedRole = String(body.promoted_role || "").trim() || null;
+      const promotedTitle = String(body.promoted_title || "").trim() || null;
+
+      if (!participantId) return err("participant_id is required");
+      if (adminScore === null || adminScore < 1 || adminScore > 100 || !Number.isInteger(adminScore)) {
+        return err("Final score must be an integer between 1 and 100.");
+      }
+      if (!adminAdvice) {
+        return err("Improvement advice is required.");
+      }
+      if (!["promote", "keep_current", "needs_coaching"].includes(promotionDecision)) {
+        return err("Invalid promotion decision.");
+      }
+      if (promotionDecision === "promote" && (!promotedRole || !promotedTitle)) {
+        return err("Role and title are required when promoting.");
+      }
+
+      const participant = await getParticipant(db, participantId);
+      if (!participant) return err("Participant not found", 404);
+
+      await db.run(
+        `UPDATE review_participants
+          SET admin_score = ?, admin_advice = ?, promotion_decision = ?,
+              promoted_role = ?, promoted_title = ?,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?`,
+        adminScore, adminAdvice, promotionDecision, promotedRole, promotedTitle, participantId
+      );
+
+      // If promoting, update the employee's role and title
+      if (promotionDecision === "promote") {
+        await db.run(
+          `UPDATE employees SET job_title = ? WHERE employee_id = ?`,
+          promotedTitle, participant.employee_id
+        );
+        await db.run(
+          `UPDATE users SET role = ? WHERE employee_code = ?`,
+          promotedRole, participant.employee_code
+        );
+      }
+
+      await writeAudit(db, {
+        entity_type: "participant",
+        entity_id: participant.id,
+        cycle_id: participant.cycle_id,
+        participant_id: participant.id,
+        actor_user_id: actor.id,
+        actor_role: actor.role,
+        action: "admin_review_submitted",
+        old_value: null,
+        new_value: toJson({ admin_score: adminScore, promotion_decision: promotionDecision, promoted_role: promotedRole, promoted_title: promotedTitle }),
+        reason: null,
+      });
+
       return NextResponse.json({ ok: true });
     }
 

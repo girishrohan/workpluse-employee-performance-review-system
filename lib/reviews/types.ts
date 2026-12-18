@@ -31,6 +31,8 @@ export interface CycleGovernanceRow {
   end_date: string;
   status: string;
   config_json: string | null;
+  cycle_type: string | null;
+  duration_days: number | null;
   created_at: string | null;
 }
 
@@ -54,6 +56,13 @@ export interface ReviewParticipant {
   final_score: number | null;
   outcome_tag: OutcomeTag;
   outcome_note: string | null;
+  admin_score: number | null;
+  admin_advice: string | null;
+  promotion_decision: string | null;
+  promoted_role: string | null;
+  promoted_title: string | null;
+  manager_score: number | null;
+  manager_advice: string | null;
   created_at: string | null;
   updated_at: string | null;
   employee_email?: string | null;

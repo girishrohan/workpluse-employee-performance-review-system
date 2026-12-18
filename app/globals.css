@@ -1787,3 +1787,244 @@ th, td { white-space: normal; }
   color: #8a5c12;
 }
 
+/* Review hub - clean, minimal, role-aware design */
+.review-journey-card {
+  padding: 0;
+}
+
+.review-journey-card .panel-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 20px 12px;
+}
+
+.review-journey-card .panel-toolbar h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.review-journey-card .panel-toolbar p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.review-journey-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 0 20px 20px;
+}
+
+.review-step-block {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  background: var(--surface);
+}
+
+.review-step-block.is-current {
+  border-color: var(--teal-dark);
+  background: var(--teal-pale);
+}
+
+.review-step-block.is-done {
+  background: var(--surface);
+}
+
+.review-step-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.review-step-header h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.review-step-header p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.review-step-done,
+.review-step-pending,
+.review-step-waiting,
+.review-step-result {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.review-step-result {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.review-score-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.review-score-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.review-score-value {
+  font-size: 32px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.review-step-field {
+  margin-bottom: 8px;
+}
+
+.review-step-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+/* Review tabs */
+.review-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 16px;
+}
+
+.review-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-bottom: 2px solid transparent;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  margin-bottom: -1px;
+}
+
+.review-tab:hover {
+  background: var(--canvas);
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+.review-tab-active {
+  background: var(--surface);
+  color: var(--teal-dark);
+  border-color: var(--teal-dark);
+  border-bottom-color: var(--surface);
+  margin-bottom: -1px;
+}
+
+/* Admin review cards */
+.ta-leave-card,
+.ta-leave-head .person-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ta-leave-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.ta-leave-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ta-leave-person-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ta-leave-person-id {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ta-leave-person-dept {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ta-leave-meta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.ta-leave-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--paper-2);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ta-leave-chip-type {
+  background: var(--accent-pale);
+  color: var(--accent);
+}
+
+.ta-leave-reason {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.ta-leave-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ta-leave-reject {
+  color: var(--rose);
+  border-color: #fecaca;
+  background: var(--surface);
+}
+
+.ta-leave-reject:hover {
+  border-color: var(--rose);
+  color: var(--rose);
+  background: var(--rose-pale);
+}
+

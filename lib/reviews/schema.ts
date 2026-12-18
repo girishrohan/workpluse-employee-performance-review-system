@@ -9,6 +9,15 @@ export async function ensureReviewGovernanceSchema(db: Database): Promise<void> 
     if (!names.has("config_json")) await db.run("ALTER TABLE performance_periods ADD COLUMN config_json TEXT");
     if (!names.has("cycle_type")) await db.run("ALTER TABLE performance_periods ADD COLUMN cycle_type TEXT DEFAULT 'annual'");
     if (!names.has("template_id")) await db.run("ALTER TABLE performance_periods ADD COLUMN template_id TEXT");
+    if (!names.has("duration_days")) await db.run("ALTER TABLE performance_periods ADD COLUMN duration_days INTEGER NOT NULL DEFAULT 90");
+    // Backfill existing annual cycles to 90 days, others to 120
+    try {
+      await db.run(
+        "UPDATE performance_periods SET duration_days = 90, cycle_type = '90_day' WHERE duration_days IS NULL OR duration_days = 0"
+      );
+    } catch (e) {
+      console.error("[Reviews] performance_periods backfill notice:", e);
+    }
   } catch (e) {
     console.error("[Reviews] performance_periods migration notice:", e);
   }
@@ -45,11 +54,33 @@ export async function ensureReviewGovernanceSchema(db: Database): Promise<void> 
       final_score REAL,
       outcome_tag TEXT NOT NULL DEFAULT 'none',
       outcome_note TEXT,
+      admin_score REAL,
+      admin_advice TEXT,
+      promotion_decision TEXT,
+      promoted_role TEXT,
+      promoted_title TEXT,
+      manager_score REAL,
+      manager_advice TEXT,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(cycle_id, employee_id)
     )
   `);
+
+  // Backfill new columns for existing participants
+  try {
+    const pCols = await db.all<{ name: string }[]>("PRAGMA table_info(review_participants)");
+    const pNames = new Set(pCols.map((c) => c.name));
+    if (!pNames.has("manager_score")) await db.run("ALTER TABLE review_participants ADD COLUMN manager_score REAL");
+    if (!pNames.has("manager_advice")) await db.run("ALTER TABLE review_participants ADD COLUMN manager_advice TEXT");
+    if (!pNames.has("admin_score")) await db.run("ALTER TABLE review_participants ADD COLUMN admin_score REAL");
+    if (!pNames.has("admin_advice")) await db.run("ALTER TABLE review_participants ADD COLUMN admin_advice TEXT");
+    if (!pNames.has("promotion_decision")) await db.run("ALTER TABLE review_participants ADD COLUMN promotion_decision TEXT");
+    if (!pNames.has("promoted_role")) await db.run("ALTER TABLE review_participants ADD COLUMN promoted_role TEXT");
+    if (!pNames.has("promoted_title")) await db.run("ALTER TABLE review_participants ADD COLUMN promoted_title TEXT");
+  } catch (e) {
+    console.error("[Reviews] review_participants migration notice:", e);
+  }
 
   await db.run(`
     CREATE TABLE IF NOT EXISTS review_entries (

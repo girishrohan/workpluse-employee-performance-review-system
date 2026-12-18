@@ -39,25 +39,25 @@ export default async function SectionPage({ params }: { params: Promise<{ sectio
     if (role === "employee" && section !== "my-reviews") redirect("/my-reviews");
     if (role === "manager" && section !== "team-reviews" && section !== "my-reviews") redirect("/team-reviews");
     if (role === "hr" && section !== "review-management") redirect("/review-management");
-    if (role === "admin" || role === "super_admin") redirect("/dashboard");
+    // Admin/super_admin can access /reviews (Review Hub); redirect other review sections to /reviews
+    if (role === "admin" || role === "super_admin") {
+      if (section !== "reviews") redirect("/reviews");
+    }
   }
 
   // Managers can also view their own review via my-reviews; allow it.
   if (section === "my-reviews" && role !== "employee" && role !== "manager") {
     if (role === "hr") redirect("/review-management");
-    if (role === "admin" || role === "super_admin") redirect("/reviews");
     redirect("/dashboard");
   }
   if (section === "team-reviews" && role !== "manager") {
     if (role === "employee") redirect("/my-reviews");
     if (role === "hr") redirect("/review-management");
-    if (role === "admin" || role === "super_admin") redirect("/reviews");
     redirect("/dashboard");
   }
   if (section === "review-management" && role !== "hr") {
     if (role === "employee") redirect("/my-reviews");
     if (role === "manager") redirect("/team-reviews");
-    if (role === "admin" || role === "super_admin") redirect("/reviews");
     redirect("/dashboard");
   }
 

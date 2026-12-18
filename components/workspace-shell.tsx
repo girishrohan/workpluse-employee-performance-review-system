@@ -47,6 +47,7 @@ const navigation: NavItem[] = [
   { href: "/my-reviews", label: "My Reviews", icon: ClipboardCheck, roles: ["employee"] },
   { href: "/team-reviews", label: "Team Reviews", icon: ClipboardCheck, roles: ["manager"] },
   { href: "/review-management", label: "Review Management", icon: ClipboardCheck, roles: ["hr"] },
+  { href: "/reviews", label: "Review hub", icon: Activity, roles: ["admin", "super_admin"] },
   { href: "/attendance", label: "Attendance", icon: Clock3, roles: ALL_ROLES },
   { href: "/profile", label: "My profile", icon: UserRound, roles: ALL_ROLES },
   { href: "/settings", label: "Settings", icon: Cog, roles: ALL_ROLES },
