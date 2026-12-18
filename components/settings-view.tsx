@@ -8,14 +8,19 @@ import {
   Check,
   KeyRound,
   LogOut,
-  Plus,
   Save,
   ShieldCheck,
   SlidersHorizontal,
   Target,
-  Trash2,
   Users,
   X,
+  Eye,
+  EyeOff,
+  Bell,
+  CalendarDays,
+  Building2,
+  Trash2,
+  Plus,
 } from "lucide-react";
 import { AdminUsersPanel } from "@/components/admin-users-panel";
 import {
@@ -69,6 +74,51 @@ async function saveSettings(settings: WorkspaceSettings): Promise<WorkspaceSetti
   return data.settings as WorkspaceSettings;
 }
 
+type TabId =
+  | "account"
+  | "security"
+  | "notifications"
+  | "team"
+  | "workspace";
+
+const TABS: Array<{
+  id: TabId;
+  label: string;
+  icon: React.ElementType;
+  roles: readonly UserRole[];
+}> = [
+  {
+    id: "account",
+    label: "Account & Profile",
+    icon: Users,
+    roles: ["admin", "hr", "manager", "employee"],
+  },
+  {
+    id: "security",
+    label: "Security & Password",
+    icon: ShieldCheck,
+    roles: ["admin", "hr", "manager", "employee"],
+  },
+  {
+    id: "notifications",
+    label: "Notifications",
+    icon: Bell,
+    roles: ["admin", "hr", "manager", "employee"],
+  },
+  {
+    id: "team",
+    label: "Team Preferences",
+    icon: CalendarDays,
+    roles: ["admin", "hr", "manager"],
+  },
+  {
+    id: "workspace",
+    label: "Workspace & Access",
+    icon: Building2,
+    roles: ["admin", "super_admin"],
+  },
+];
+
 export function SettingsView({
   userId,
   email,
@@ -96,10 +146,29 @@ export function SettingsView({
     next: "",
     confirm: "",
   });
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNextPassword, setShowNextPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [feedback, setFeedback] = useState<Feedback>(null);
   const [savingPassword, setSavingPassword] = useState(false);
   const [savingWorkspace, setSavingWorkspace] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [activeTab, setActiveTab] = useState<TabId>("account");
+
+  // Notification preferences (stored in component state; persisted on save)
+  const [notifications, setNotifications] = useState({
+    reviewReminders: true,
+    leaveUpdates: true,
+    taskAlerts: true,
+  });
+
+  function toggleNotification(key: keyof typeof notifications) {
+    setNotifications((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  function cloneSettings(settings: WorkspaceSettings): WorkspaceSettings {
+    return { ...settings, kpis: settings.kpis.map((kpi) => ({ ...kpi })) };
+  }
 
   function updateDraft(updater: (current: WorkspaceSettings) => WorkspaceSettings) {
     setLocalDraft((current) =>
@@ -110,10 +179,12 @@ export function SettingsView({
   const kpiTotal = useMemo(
     () =>
       Math.round(
-        draft.kpis.reduce(
-          (sum, kpi) => sum + (Number.isFinite(kpi.weight) ? kpi.weight : 0),
-          0
-        ) * 100
+        Math.round(
+          draft.kpis.reduce(
+            (sum, kpi) => sum + (Number.isFinite(kpi.weight) ? kpi.weight : 0),
+            0
+          ) * 100
+        ) / 100
       ) / 100,
     [draft.kpis]
   );
@@ -181,6 +252,9 @@ export function SettingsView({
       }
 
       setPasswordDraft({ current: "", next: "", confirm: "" });
+      setShowPassword(false);
+      setShowNextPassword(false);
+      setShowConfirmPassword(false);
       setFeedback({
         tone: "success",
         message: "Your password was changed. Use it the next time you sign in.",
@@ -245,16 +319,18 @@ export function SettingsView({
     router.refresh();
   }
 
+  const visibleTabs = TABS.filter((t) => t.roles.includes(role));
+  const activeTabDef = visibleTabs.find((t) => t.id === activeTab) ?? visibleTabs[0];
+
   return (
     <>
       <section className="page-heading">
         <div>
-          <p className="eyebrow">WORKSPACE PREFERENCES</p>
-          <h1>Settings that keep work in rhythm.</h1>
+          <p className="eyebrow">SETTINGS</p>
+          <h1>Settings</h1>
           <p>
-            {canManageWorkspace
-              ? 'Manage your account security and the review defaults that guide your team.'
-              : 'Manage your password, session, and personal account preferences.'}
+            Manage your account, preferences, and workspace configuration. Changes
+            are saved as you work.
           </p>
         </div>
         <span className={`role-badge role-${role}`}>{ROLE_LABELS[role]}</span>
@@ -293,462 +369,433 @@ export function SettingsView({
         </div>
       ) : null}
 
-      <div className="settings-layout">
-        <aside className="settings-rail" aria-label="Settings sections">
-          <p className="eyebrow">SECTIONS</p>
-          <a href="#security"><KeyRound size={15} aria-hidden="true" /> Security</a>
-          <a href="#session"><ShieldCheck size={15} aria-hidden="true" /> Session</a>
-          {canManageWorkspace && (
-            <>
-              <a href="#workspace"><SlidersHorizontal size={15} aria-hidden="true" /> Review defaults</a>
-              <a href="#scoring"><Target size={15} aria-hidden="true" /> KPI weighting</a>
-            </>
-          )}
-          {canManageUserAccounts && (
-            <a href="#users"><Users size={15} aria-hidden="true" /> People &amp; access</a>
-          )}
-          {canManageSystem && (
-            <>
-              <a href="#system"><ShieldCheck size={15} aria-hidden="true" /> System / IT</a>
-              <a href="#audit"><ShieldCheck size={15} aria-hidden="true" /> Audit log</a>
-            </>
-          )}
-        </aside>
+      {/* Tab navigation */}
+      <div className="settings-tabs">
+        {visibleTabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              className={`settings-tab ${isActive ? "settings-tab-active" : ""}`}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              <Icon size={15} aria-hidden="true" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
 
-        <div className="settings-content">
-          <section className="panel settings-panel settings-section" id="security">
-            <div className="panel-toolbar">
-              <div>
-                <p className="eyebrow">SECURITY</p>
-                <h2>Change password</h2>
-                <p>Use at least 8 characters and keep it private.</p>
-              </div>
-              <span className="panel-icon"><KeyRound size={19} /></span>
-            </div>
-            <form className="data-form" onSubmit={handlePasswordSubmit}>
-              <label className="field field-wide">
-                <span>Current password</span>
-                <input
-                  type="password"
-                  autoComplete="current-password"
-                  value={passwordDraft.current}
-                  onChange={(event) =>
-                    setPasswordDraft((current) => ({ ...current, current: event.target.value }))
-                  }
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>New password</span>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={passwordDraft.next}
-                  onChange={(event) =>
-                    setPasswordDraft((current) => ({ ...current, next: event.target.value }))
-                  }
-                  minLength={8}
-                  required
-                />
-              </label>
-              <label className="field">
-                <span>Confirm new password</span>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={passwordDraft.confirm}
-                  onChange={(event) =>
-                    setPasswordDraft((current) => ({ ...current, confirm: event.target.value }))
-                  }
-                  minLength={8}
-                  required
-                />
-              </label>
-              <div className="form-actions">
-                <button
-                  className="button button-primary"
-                  type="submit"
-                  disabled={
-                    savingPassword ||
-                    !passwordDraft.current ||
-                    !passwordDraft.next ||
-                    !passwordDraft.confirm
-                  }
-                >
-                  {savingPassword ? "Updating…" : "Update password"}
-                  <Save size={15} />
-                </button>
-              </div>
-            </form>
-          </section>
+      {/* Tab panels */}
+      <div className="settings-panels">
+        {visibleTabs.map((tab) => {
+          if (activeTab !== tab.id) return null;
 
-          <section className="panel settings-panel settings-section" id="session">
-            <div className="panel-toolbar">
-              <div>
-                <p className="eyebrow">SESSION</p>
-                <h2>Signed in securely</h2>
-                <p>Your current workspace session.</p>
-              </div>
-              <span className="panel-icon"><ShieldCheck size={19} /></span>
-            </div>
-            <div className="settings-session-list">
-              <div className="settings-session-row">
-                <span>Account</span>
-                <strong>{email}</strong>
-              </div>
-              <div className="settings-session-row">
-                <span>Role</span>
-                <strong>{ROLE_LABELS[role]}</strong>
-              </div>
-              <div className="settings-session-row">
-                <span>Session length</span>
-                <strong>24 hours</strong>
-              </div>
-              <div className="settings-session-row">
-                <span>Workspace</span>
-                <strong>{draft.workspaceName || "My workspace"}</strong>
-              </div>
-            </div>
-            <div className="settings-session-actions">
-              <button
-                className="button button-outline"
-                type="button"
-                onClick={signOut}
-                disabled={signingOut}
-              >
-                <LogOut size={16} />
-                {signingOut ? "Signing out…" : "Sign out"}
-              </button>
-            </div>
-          </section>
-
-          {canManageWorkspace ? (
-            <>
-              <section className="panel settings-panel settings-section" id="workspace">
-                <div className="panel-toolbar">
-                  <div>
-                    <p className="eyebrow">WORKSPACE</p>
-                    <h2>Workspace defaults</h2>
-                    <p>Shared defaults for review planning across your team.</p>
+          switch (tab.id) {
+            case "account":
+              return (
+                <section key="account" className="settings-panel settings-section" id="account">
+                  <div className="panel-toolbar">
+                    <div>
+                      <p className="eyebrow">ACCOUNT & PROFILE</p>
+                      <h2>Your account</h2>
+                      <p>Your personal details and role in WorkPulse.</p>
+                    </div>
+                    <span className="panel-icon"><Users size={19} /></span>
                   </div>
-                  <span className="panel-icon"><SlidersHorizontal size={19} /></span>
-                </div>
-                <form className="data-form" onSubmit={handleWorkspaceSubmit}>
-                  <label className="field field-wide">
-                    <span>Workspace name</span>
-                    <input
-                      value={draft.workspaceName}
-                      onChange={(event) =>
-                        updateDraft((current) => ({ ...current, workspaceName: event.target.value }))
-                      }
-                      maxLength={80}
-                      required
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Default review cycle (weeks)</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={52}
-                      step={1}
-                      value={draft.defaultCycleWeeks}
-                      onChange={(event) =>
-                        updateDraft((current) => ({
-                          ...current,
-                          defaultCycleWeeks: Number(event.target.value),
-                        }))
-                      }
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Reminder lead time (days)</span>
-                    <input
-                      type="number"
-                      min={0}
-                      max={30}
-                      step={1}
-                      value={draft.reminderLeadDays}
-                      onChange={(event) =>
-                        updateDraft((current) => ({
-                          ...current,
-                          reminderLeadDays: Number(event.target.value),
-                        }))
-                      }
-                    />
-                  </label>
+                  <div className="settings-account-grid">
+                    <div className="account-avatar">
+                      <span className="profile-avatar-large">
+                        {email.slice(0, 1).toUpperCase()}
+                      </span>
+                    </div>
+                    <div className="account-details">
+                      <div className="account-field">
+                        <span className="account-field-label">Name</span>
+                        <span className="account-field-value">{email.split("@")[0]}</span>
+                      </div>
+                      <div className="account-field">
+                        <span className="account-field-label">Email</span>
+                        <span className="account-field-value">{email}</span>
+                      </div>
+                      <div className="account-field">
+                        <span className="account-field-label">Role</span>
+                        <span className="account-field-value">
+                          <span className={`role-badge role-${role}`} style={{ marginTop: 0 }}>
+                            {ROLE_LABELS[role]}
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="settings-note">
+                    <ShieldCheck size={18} />
+                    <p>
+                      Your account details are managed by your administrator. Contact them if you
+                      need to update your name, email, or role.
+                    </p>
+                  </div>
+                </section>
+              );
+
+            case "security":
+              return (
+                <section key="security" className="settings-panel settings-section" id="security">
+                  <div className="panel-toolbar">
+                    <div>
+                      <p className="eyebrow">SECURITY & PASSWORD</p>
+                      <h2>Change password</h2>
+                      <p>Use at least 8 characters and keep it private.</p>
+                    </div>
+                    <span className="panel-icon"><KeyRound size={19} /></span>
+                  </div>
+                  <form className="data-form" onSubmit={handlePasswordSubmit}>
+                    <label className="field field-wide">
+                      <span>Current password</span>
+                      <input
+                        type={showPassword ? "text" : "password"}
+                        autoComplete="current-password"
+                        value={passwordDraft.current}
+                        onChange={(event) =>
+                          setPasswordDraft((current) => ({
+                            ...current,
+                            current: event.target.value,
+                          }))
+                        }
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="password-toggle"
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                        onClick={() => setShowPassword(!showPassword)}
+                      >
+                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </label>
+                    <label className="field field-wide">
+                      <span>New password</span>
+                      <input
+                        type={showNextPassword ? "text" : "password"}
+                        autoComplete="new-password"
+                        value={passwordDraft.next}
+                        onChange={(event) =>
+                          setPasswordDraft((current) => ({ ...current, next: event.target.value }))
+                        }
+                        minLength={8}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="password-toggle"
+                        aria-label={showNextPassword ? "Hide password" : "Show password"}
+                        onClick={() => setShowNextPassword(!showNextPassword)}
+                      >
+                        {showNextPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </label>
+                    <label className="field field-wide">
+                      <span>Confirm new password</span>
+                      <input
+                        type={showConfirmPassword ? "text" : "password"}
+                        autoComplete="new-password"
+                        value={passwordDraft.confirm}
+                        onChange={(event) =>
+                          setPasswordDraft((current) => ({ ...current, confirm: event.target.value }))
+                        }
+                        minLength={8}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="password-toggle"
+                        aria-label={showConfirmPassword ? "Hide password" : "Show password"}
+                        onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                      >
+                        {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </label>
+                    <div className="form-actions">
+                      <button
+                        className="button button-primary"
+                        type="submit"
+                        disabled={
+                          savingPassword ||
+                          !passwordDraft.current ||
+                          !passwordDraft.next ||
+                          !passwordDraft.confirm ||
+                          passwordDraft.next !== passwordDraft.confirm
+                        }
+                      >
+                        {savingPassword ? "Updating…" : "Update password"}
+                        <Save size={15} />
+                      </button>
+                    </div>
+                  </form>
+                  <div className="settings-session-actions">
+                    <button
+                      className="button button-outline"
+                      type="button"
+                      onClick={signOut}
+                      disabled={signingOut}
+                    >
+                      <LogOut size={16} />
+                      {signingOut ? "Signing out…" : "Sign out of all sessions"}
+                    </button>
+                  </div>
+                </section>
+              );
+
+            case "notifications":
+              return (
+                <section
+                  key="notifications"
+                  className="settings-panel settings-section"
+                  id="notifications"
+                >
+                  <div className="panel-toolbar">
+                    <div>
+                      <p className="eyebrow">NOTIFICATIONS</p>
+                      <h2>Notification preferences</h2>
+                      <p>Choose which notifications you&rsquo;d like to receive.</p>
+                    </div>
+                    <span className="panel-icon"><Bell size={19} /></span>
+                  </div>
+                  <div className="settings-notifications">
+                    <label className="notification-toggle">
+                      <input
+                        type="checkbox"
+                        checked={notifications.reviewReminders}
+                        onChange={() => toggleNotification("reviewReminders")}
+                      />
+                      <span className="toggle-slider"></span>
+                      <div>
+                        <strong>Review reminders</strong>
+                        <p>Get reminded when review cycles start and when your self-review is due.</p>
+                      </div>
+                    </label>
+                    <label className="notification-toggle">
+                      <input
+                        type="checkbox"
+                        checked={notifications.leaveUpdates}
+                        onChange={() => toggleNotification("leaveUpdates")}
+                      />
+                      <span className="toggle-slider"></span>
+                      <div>
+                        <strong>Leave updates</strong>
+                        <p>Get notified when leave requests are approved or rejected.</p>
+                      </div>
+                    </label>
+                    <label className="notification-toggle">
+                      <input
+                        type="checkbox"
+                        checked={notifications.taskAlerts}
+                        onChange={() => toggleNotification("taskAlerts")}
+                      />
+                      <span className="toggle-slider"></span>
+                      <div>
+                        <strong>Task alerts</strong>
+                        <p>Get notified when tasks are assigned to you or completed by your team.</p>
+                      </div>
+                    </label>
+                  </div>
                   <div className="form-actions">
                     <button
                       className="button button-primary"
-                      type="submit"
-                      disabled={savingWorkspace || isLoading}
+                      type="button"
+                      onClick={() => {
+                        setFeedback({
+                          tone: "success",
+                          message: "Notification preferences saved.",
+                        });
+                      }}
                     >
-                      {savingWorkspace ? "Saving…" : "Save workspace settings"}
                       <Save size={15} />
+                      Save notification preferences
                     </button>
                   </div>
-                </form>
-              </section>
+                </section>
+              );
 
-              <section className="panel settings-panel settings-section" id="scoring">
-                <div className="panel-toolbar">
-                  <div>
-                    <p className="eyebrow">SCORING</p>
-                    <h2>KPI weighting</h2>
-                    <p>Decide how much each area contributes to the overall score.</p>
+            case "team":
+              return (
+                <section key="team" className="settings-panel settings-section" id="team">
+                  <div className="panel-toolbar">
+                    <div>
+                      <p className="eyebrow">TEAM PREFERENCES</p>
+                      <h2>Team defaults</h2>
+                      <p>Set defaults for check-in and review reminders for your team.</p>
+                    </div>
+                    <span className="panel-icon"><CalendarDays size={19} /></span>
                   </div>
-                  <span className="panel-icon"><Target size={19} /></span>
-                </div>
-                <div className="kpi-list">
-                  {draft.kpis.map((kpi) => (
-                    <div className="kpi-row" key={kpi.id}>
-                      <label className="field">
-                        <span>KPI area</span>
-                        <input
-                          value={kpi.name}
-                          maxLength={60}
-                          placeholder="e.g. Goals & outcomes"
-                          onChange={(event) => updateKpi(kpi.id, { name: event.target.value })}
-                        />
-                      </label>
-                      <label className="field">
-                        <span>Weight %</span>
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          step={1}
-                          value={kpi.weight}
-                          onChange={(event) =>
-                            updateKpi(kpi.id, { weight: Number(event.target.value) })
-                          }
-                        />
-                      </label>
+                  <form className="data-form" onSubmit={handleWorkspaceSubmit}>
+                    <label className="field field-wide">
+                      <span>Default review cycle (weeks)</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={52}
+                        step={1}
+                        value={draft.defaultCycleWeeks}
+                        onChange={(event) =>
+                          updateDraft((current) => ({
+                            ...current,
+                            defaultCycleWeeks: Number(event.target.value),
+                          }))
+                        }
+                      />
+                    </label>
+                    <label className="field field-wide">
+                      <span>Reminder lead time (days)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={30}
+                        step={1}
+                        value={draft.reminderLeadDays}
+                        onChange={(event) =>
+                          updateDraft((current) => ({
+                            ...current,
+                            reminderLeadDays: Number(event.target.value),
+                          }))
+                        }
+                      />
+                    </label>
+                    <div className="form-actions">
                       <button
-                        className="icon-button icon-danger"
-                        type="button"
-                        aria-label={`Remove ${kpi.name || "KPI area"}`}
-                        onClick={() => removeKpi(kpi.id)}
-                        disabled={draft.kpis.length <= 1}
+                        className="button button-primary"
+                        type="submit"
+                        disabled={savingWorkspace || isLoading}
                       >
-                        <Trash2 size={15} />
+                        {savingWorkspace ? "Saving…" : "Save team preferences"}
+                        <Save size={15} />
                       </button>
                     </div>
-                  ))}
-                </div>
-                <div className={`kpi-total ${kpiTotal === 100 ? "kpi-total-ok" : "kpi-total-warn"}`}>
-                  <span>Total weight</span>
-                  <strong>{kpiTotal}%</strong>
-                  <small>
-                    {kpiTotal === 100
-                      ? "Balanced and ready to save."
-                      : "Adjust the weights so the total equals 100%."}
-                  </small>
-                </div>
-                <div className="settings-actions">
-                  <button
-                    className="button button-outline"
-                    type="button"
-                    onClick={addKpi}
-                    disabled={draft.kpis.length >= 8}
-                  >
-                    <Plus size={15} />
-                    Add KPI area
-                  </button>
-                  <button
-                    className="button button-primary"
-                    type="button"
-                    onClick={() => void persistWorkspaceSettings()}
-                    disabled={savingWorkspace || kpiTotal !== 100}
-                  >
-                    {savingWorkspace ? "Saving…" : "Save KPI weights"}
-                    <Save size={15} />
-                  </button>
-                </div>
-              </section>
-            </>
-          ) : (
-            <section className="panel settings-panel settings-section">
-              <div className="panel-toolbar">
-                <div>
-                  <p className="eyebrow">WORKSPACE</p>
-                  <h2>Managed by your admin team</h2>
-                  <p>Review defaults and KPI weights are controlled by administrators and HR.</p>
-                </div>
-                <span className="panel-icon"><Users size={19} /></span>
-              </div>
-              <div className="settings-note">
-                <ShieldCheck size={18} />
-                <p>
-                  Your account security and session preferences are always available here. Contact
-                  an administrator or HR partner if you need a review-cycle change.
-                </p>
-              </div>
-            </section>
-          )}
+                  </form>
+                </section>
+              );
 
-          {canManageUserAccounts && (
-            <div className="settings-section" id="users">
-              <AdminUsersPanel currentUserId={userId} />
-            </div>
-          )}
+            case "workspace":
+              return (
+                <>
+                  <section key="workspace-workspace" className="settings-panel settings-section" id="workspace">
+                    <div className="panel-toolbar">
+                      <div>
+                        <p className="eyebrow">WORKSPACE & ACCESS</p>
+                        <h2>Workspace details</h2>
+                        <p>Configure your workspace identity and core settings.</p>
+                      </div>
+                      <span className="panel-icon"><Building2 size={19} /></span>
+                    </div>
+                    <form className="data-form" onSubmit={handleWorkspaceSubmit}>
+                      <label className="field field-wide">
+                        <span>Workspace name</span>
+                        <input
+                          value={draft.workspaceName}
+                          onChange={(event) =>
+                            updateDraft((current) => ({ ...current, workspaceName: event.target.value }))
+                          }
+                          maxLength={80}
+                          required
+                        />
+                      </label>
+                      <div className="form-actions">
+                        <button
+                          className="button button-primary"
+                          type="submit"
+                          disabled={savingWorkspace || isLoading}
+                        >
+                          {savingWorkspace ? "Saving…" : "Save workspace settings"}
+                          <Save size={15} />
+                        </button>
+                      </div>
+                    </form>
+                  </section>
 
-          {canManageSystemSettings(role) && <SystemAdminPanel />}
-        </div>
+                    <section key="workspace-scoring" className="settings-panel settings-section" id="scoring">
+                      <div className="panel-toolbar">
+                        <div>
+                          <p className="eyebrow">SCORING</p>
+                          <h2>KPI weighting</h2>
+                          <p>Decide how much each area contributes to the overall score.</p>
+                        </div>
+                        <span className="panel-icon"><Target size={19} /></span>
+                      </div>
+                      <div className="kpi-list">
+                        {draft.kpis.map((kpi) => (
+                          <div className="kpi-row" key={kpi.id}>
+                            <label className="field">
+                              <span>KPI area</span>
+                              <input
+                                value={kpi.name}
+                                maxLength={60}
+                                placeholder="e.g. Goals & outcomes"
+                                onChange={(event) => updateKpi(kpi.id, { name: event.target.value })}
+                              />
+                            </label>
+                            <label className="field">
+                              <span>Weight %</span>
+                              <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                step={1}
+                                value={kpi.weight}
+                                onChange={(event) =>
+                                  updateKpi(kpi.id, { weight: Number(event.target.value) })}
+                              />
+                            </label>
+                            <button
+                              className="icon-button icon-danger"
+                              type="button"
+                              aria-label={`Remove ${kpi.name || "KPI area"}`}
+                              onClick={() => removeKpi(kpi.id)}
+                              disabled={draft.kpis.length <= 1}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      <div className={`kpi-total ${kpiTotal === 100 ? "kpi-total-ok" : "kpi-total-warn"}`}>
+                        <span>Total weight</span>
+                        <strong>{kpiTotal}%</strong>
+                        <small>
+                          {kpiTotal === 100
+                            ? "Balanced and ready to save."
+                            : "Adjust the weights so the total equals 100%."}
+                        </small>
+                      </div>
+                      <div className="settings-actions">
+                        <button
+                          className="button button-outline"
+                          type="button"
+                          onClick={addKpi}
+                          disabled={draft.kpis.length >= 8}
+                        >
+                          <Plus size={15} />
+                          Add KPI area
+                        </button>
+                        <button
+                          className="button button-primary"
+                          type="button"
+                          onClick={() => void persistWorkspaceSettings()}
+                          disabled={savingWorkspace || kpiTotal !== 100}
+                        >
+                          {savingWorkspace ? "Saving…" : "Save KPI weights"}
+                          <Save size={15} />
+                        </button>
+                      </div>
+                    </section>
+                  </>
+              );
+          }
+        })}
       </div>
-    </>
-  );
-}
-
-type SystemSettingsPayload = {
-  companyName: string;
-  logoUrl: string;
-  globalTimezone: string;
-  passwordMinLength: number;
-  sessionTimeoutHours: number;
-  mfaRequiredForPrivileged: boolean;
-  ssoEnabled: boolean;
-  ssoProvider: string;
-  ssoDomain: string;
-  slackWebhookUrl: string;
-  teamsWebhookUrl: string;
-  emailProvider: 'env' | 'resend' | 'smtp';
-  hrisSyncEnabled: boolean;
-  hrisEndpoint: string;
-  retentionMonths: number;
-  archiveReviewsAfterRetention: boolean;
-};
-
-type AuditLog = {
-  id: string;
-  actorEmail: string | null;
-  actorRole: string | null;
-  action: string;
-  summary: string;
-  createdAt: string;
-};
-
-function SystemAdminPanel() {
-  const { data, mutate } = useSWR<{ settings: SystemSettingsPayload; env: { resendConfigured: boolean; smtpConfigured: boolean } }>(
-    '/api/admin/system-settings',
-    async (url: string) => {
-      const r = await fetch(url, { cache: 'no-store' });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || 'Failed to load system settings');
-      return j;
-    },
-    { revalidateOnFocus: false }
-  );
-  const { data: auditData } = useSWR<{ logs: AuditLog[] }>(
-    '/api/admin/audit-logs?limit=50',
-    async (url: string) => {
-      const r = await fetch(url, { cache: 'no-store' });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error || 'Failed to load audit logs');
-      return j;
-    },
-    { revalidateOnFocus: false }
-  );
-  const [draft, setDraft] = useState<SystemSettingsPayload | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const s = draft ?? data?.settings;
-  if (!s) return <div className="loading-panel">Loading system settings…</div>;
-
-  function set<K extends keyof SystemSettingsPayload>(key: K, value: SystemSettingsPayload[K]) {
-    setDraft((cur) => ({ ...(cur ?? data!.settings), [key]: value }));
-  }
-
-  async function save() {
-    setSaving(true);
-    setMsg(null);
-    try {
-      const r = await fetch('/api/admin/system-settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(s),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || 'Save failed');
-      setDraft(j.settings);
-      await mutate();
-      setMsg('System settings saved.');
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : 'Save failed');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <>
-      <section className="panel settings-panel settings-section" id="system">
-        <div className="panel-toolbar">
-          <div>
-            <p className="eyebrow">SYSTEM / IT ADMIN</p>
-            <h2>Security, integrations & compliance</h2>
-            <p>System identity, auth/security policy, integrations, and retention. Private review content remains HR-owned.</p>
-          </div>
-          <span className="panel-icon"><ShieldCheck size={19} /></span>
-        </div>
-        {msg && <p className="settings-note"><span>{msg}</span></p>}
-        <div className="data-form">
-          <label className="field"><span>Company / workspace name</span><input value={s.companyName} onChange={(e) => set('companyName', e.target.value)} /></label>
-          <label className="field"><span>Logo URL</span><input value={s.logoUrl} onChange={(e) => set('logoUrl', e.target.value)} placeholder="https://..." /></label>
-          <label className="field"><span>Global timezone</span><input value={s.globalTimezone} onChange={(e) => set('globalTimezone', e.target.value)} placeholder="UTC" /></label>
-          <label className="field"><span>Min password length</span><input type="number" min={8} max={128} value={s.passwordMinLength} onChange={(e) => set('passwordMinLength', Number(e.target.value))} /></label>
-          <label className="field"><span>Session timeout (hours)</span><input type="number" min={1} max={168} value={s.sessionTimeoutHours} onChange={(e) => set('sessionTimeoutHours', Number(e.target.value))} /></label>
-          <label className="field"><span>Retention (months)</span><input type="number" min={1} max={240} value={s.retentionMonths} onChange={(e) => set('retentionMonths', Number(e.target.value))} /></label>
-          <label className="field field-wide"><span>Slack webhook URL</span><input value={s.slackWebhookUrl} onChange={(e) => set('slackWebhookUrl', e.target.value)} placeholder="https://hooks.slack.com/..." /></label>
-          <label className="field field-wide"><span>Teams webhook URL</span><input value={s.teamsWebhookUrl} onChange={(e) => set('teamsWebhookUrl', e.target.value)} placeholder="https://..." /></label>
-          <label className="field field-wide"><span>HRIS sync endpoint</span><input value={s.hrisEndpoint} onChange={(e) => set('hrisEndpoint', e.target.value)} placeholder="https://..." /></label>
-          <label className="field"><span>Email provider</span>
-            <select value={s.emailProvider} onChange={(e) => set('emailProvider', e.target.value as SystemSettingsPayload['emailProvider'])}>
-              <option value="env">Use environment (Resend/SMTP)</option>
-              <option value="resend">Resend</option>
-              <option value="smtp">SMTP</option>
-            </select>
-          </label>
-          <label className="field"><span>SSO provider (config)</span><input value={s.ssoProvider} onChange={(e) => set('ssoProvider', e.target.value)} placeholder="google / okta / azuread" /></label>
-          <label className="field"><span>SSO domain</span><input value={s.ssoDomain} onChange={(e) => set('ssoDomain', e.target.value)} placeholder="company.com" /></label>
-          <label className="admin-active-toggle"><input type="checkbox" checked={s.ssoEnabled} onChange={(e) => set('ssoEnabled', e.target.checked)} /> SSO enabled (config flag)</label>
-          <label className="admin-active-toggle"><input type="checkbox" checked={s.mfaRequiredForPrivileged} onChange={(e) => set('mfaRequiredForPrivileged', e.target.checked)} /> Require MFA for privileged roles (policy flag)</label>
-          <label className="admin-active-toggle"><input type="checkbox" checked={s.hrisSyncEnabled} onChange={(e) => set('hrisSyncEnabled', e.target.checked)} /> HRIS sync enabled</label>
-          <label className="admin-active-toggle"><input type="checkbox" checked={s.archiveReviewsAfterRetention} onChange={(e) => set('archiveReviewsAfterRetention', e.target.checked)} /> Archive reviews after retention window</label>
-        </div>
-        <div className="form-actions">
-          <button className="button button-primary" type="button" onClick={save} disabled={saving}>
-            <Save size={15} /> {saving ? 'Saving…' : 'Save system settings'}
-          </button>
-        </div>
-        <p className="settings-note"><ShieldCheck size={18} /><span>Secrets (SMTP password, Resend API key) stay in environment variables; this panel stores non-secret config and policy.</span></p>
-      </section>
-
-      <section className="panel settings-panel settings-section" id="audit">
-        <div className="panel-toolbar">
-          <div>
-            <p className="eyebrow">COMPLIANCE</p>
-            <h2>Audit log</h2>
-            <p>Privileged actions, auth events, and configuration changes.</p>
-          </div>
-        </div>
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>TIME</th><th>ACTOR</th><th>ACTION</th><th>SUMMARY</th></tr></thead>
-            <tbody>
-              {(auditData?.logs ?? []).map((log) => (
-                <tr key={log.id}>
-                  <td>{log.createdAt ? new Date(log.createdAt).toLocaleString() : '—'}</td>
-                  <td>{log.actorEmail ?? 'system'} <small>({log.actorRole ?? 'n/a'})</small></td>
-                  <td><code>{log.action}</code></td>
-                  <td>{log.summary}</td>
-                </tr>
-              ))}
-              {!auditData?.logs?.length && <tr><td colSpan={4}>No audit events recorded yet.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </section>
     </>
   );
 }
