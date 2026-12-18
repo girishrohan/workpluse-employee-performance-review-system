@@ -39,13 +39,7 @@ export default async function SectionPage({ params }: { params: Promise<{ sectio
     if (role === "employee" && section !== "my-reviews") redirect("/my-reviews");
     if (role === "manager" && section !== "team-reviews" && section !== "my-reviews") redirect("/team-reviews");
     if (role === "hr" && section !== "review-management") redirect("/review-management");
-    if ((role === "admin" || role === "super_admin") && section !== "reviews") redirect("/reviews");
-  }
-
-  if (section === "reviews" && !(role === "admin" || role === "super_admin" || role === "hr")) {
-    if (role === "employee") redirect("/my-reviews");
-    if (role === "manager") redirect("/team-reviews");
-    redirect("/dashboard");
+    if (role === "admin" || role === "super_admin") redirect("/dashboard");
   }
 
   // Managers can also view their own review via my-reviews; allow it.
