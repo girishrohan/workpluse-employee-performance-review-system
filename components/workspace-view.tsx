@@ -544,8 +544,117 @@ function EmptyState({ title, copy, action }: { title: string; copy: string; acti
   return <div className="empty-state"><span className="empty-state-icon"><Clock3 size={19} /></span><h3>{title}</h3><p>{copy}</p>{action && <div className="empty-state-action">{action}</div>}</div>;
 }
 
+const DEPARTMENTS = [
+  "Engineering",
+  "Product Management",
+  "Design",
+  "Operations",
+  "Finance",
+  "Customer Support",
+  "People & Culture (HR)",
+  "Sales",
+  "Marketing",
+] as const;
+
+const JOB_TITLES_BY_DEPARTMENT: Record<string, string[]> = {
+  Engineering: ["Software Engineer", "Senior Engineer", "Engineering Manager", "QA Engineer", "DevOps Engineer"],
+  "Product Management": ["Product Manager", "Senior Product Manager", "Product Analyst"],
+  Design: ["UI/UX Designer", "Product Designer", "Design Lead"],
+  Operations: ["Operations Executive", "Operations Manager", "Operations Analyst"],
+  Finance: ["Finance Analyst", "Accountant", "Finance Manager"],
+  "Customer Support": ["Support Specialist", "Customer Success Manager", "Support Lead"],
+  "People & Culture (HR)": ["HR Partner", "HR Coordinator", "Recruiter", "People Operations Manager"],
+  Sales: ["Sales Executive", "Account Executive", "Sales Manager"],
+  Marketing: ["Marketing Specialist", "Marketing Manager", "Growth Manager"],
+};
+
+const ALL_JOB_TITLES = Array.from(new Set(Object.values(JOB_TITLES_BY_DEPARTMENT).flat()));
+
 function EmployeeEditor({ employee, onCancel, onSubmit }: { employee?: Employee; onCancel: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
-  return <section className="panel editor-panel"><div className="panel-toolbar"><div><p className="eyebrow">TEAM DIRECTORY</p><h2>{employee ? "Update employee" : "Add an employee"}</h2><p>Keep the details clear and current.</p></div><button className="icon-button" type="button" aria-label="Close form" onClick={onCancel}><X size={18} /></button></div><form className="data-form" onSubmit={onSubmit}><label className="field"><span>Full name</span><input name="full_name" defaultValue={employee?.full_name} required maxLength={120} placeholder="Jordan Lee" /></label><label className="field"><span>Employee ID</span><input name="employee_code" defaultValue={employee?.employee_code} required maxLength={32} placeholder="WP-1042" /></label><label className="field"><span>Work email</span><input type="email" name="email" defaultValue={employee?.email} required maxLength={254} placeholder="jordan@company.com" /></label><label className="field"><span>Department</span><input name="department" defaultValue={employee?.department} required maxLength={100} placeholder="People & Culture" /></label><label className="field"><span>Job title</span><input name="job_title" defaultValue={employee?.job_title} required maxLength={100} placeholder="People Partner" /></label><label className="field"><span>Start date</span><input name="hire_date" type="date" defaultValue={employee?.hire_date ?? new Date().toISOString().slice(0, 10)} required /></label>{employee && <label className="field"><span>Employment status</span><select name="status" defaultValue={employee.status}><option>Active</option><option>On leave</option><option>Inactive</option></select></label>}<div className="form-actions"><button className="button button-outline" type="button" onClick={onCancel}>Cancel</button><button className="button button-primary" type="submit">{employee ? "Save changes" : "Add employee"}<ArrowRight size={16} /></button></div></form></section>;
+  const initialDepartment = employee?.department ?? "";
+  const initialJobTitle = employee?.job_title ?? "";
+  const initialDeptIsCustom = !!initialDepartment && !DEPARTMENTS.includes(initialDepartment as (typeof DEPARTMENTS)[number]);
+  const initialTitleOptions = initialDeptIsCustom
+    ? ALL_JOB_TITLES
+    : (JOB_TITLES_BY_DEPARTMENT[initialDepartment] ?? ALL_JOB_TITLES);
+  const initialTitleIsCustom = !!initialJobTitle && !initialTitleOptions.includes(initialJobTitle);
+
+  const [departmentChoice, setDepartmentChoice] = useState(initialDeptIsCustom ? "__other__" : initialDepartment);
+  const [customDepartment, setCustomDepartment] = useState(initialDeptIsCustom ? initialDepartment : "");
+  const [jobTitleChoice, setJobTitleChoice] = useState(initialTitleIsCustom ? "__other__" : initialJobTitle);
+  const [customJobTitle, setCustomJobTitle] = useState(initialTitleIsCustom ? initialJobTitle : "");
+
+  const selectedDepartment = departmentChoice === "__other__" ? customDepartment : departmentChoice;
+  const titleOptions = departmentChoice === "__other__" || !departmentChoice
+    ? ALL_JOB_TITLES
+    : (JOB_TITLES_BY_DEPARTMENT[departmentChoice] ?? ALL_JOB_TITLES);
+
+  function onDepartmentChange(value: string) {
+    setDepartmentChoice(value);
+    if (value !== "__other__") {
+      setCustomDepartment("");
+      const nextOptions = JOB_TITLES_BY_DEPARTMENT[value] ?? ALL_JOB_TITLES;
+      if (jobTitleChoice && jobTitleChoice !== "__other__" && !nextOptions.includes(jobTitleChoice)) {
+        setJobTitleChoice("");
+      }
+    }
+  }
+
+  return (
+    <section className="panel editor-panel">
+      <div className="panel-toolbar">
+        <div>
+          <p className="eyebrow">TEAM DIRECTORY</p>
+          <h2>{employee ? "Update employee" : "Add an employee"}</h2>
+          <p>Keep the details clear and current.</p>
+        </div>
+        <button className="icon-button" type="button" aria-label="Close form" onClick={onCancel}><X size={18} /></button>
+      </div>
+      <form className="data-form" onSubmit={onSubmit}>
+        <label className="field"><span>Full name</span><input name="full_name" defaultValue={employee?.full_name} required maxLength={120} placeholder="Jordan Lee" /></label>
+        <label className="field"><span>Employee ID</span><input name="employee_code" defaultValue={employee?.employee_code} required maxLength={32} placeholder="WP-1042" /></label>
+        <label className="field"><span>Work email</span><input type="email" name="email" defaultValue={employee?.email} required maxLength={254} placeholder="jordan@company.com" /></label>
+        <label className="field">
+          <span>Department</span>
+          <select value={departmentChoice} onChange={(e) => onDepartmentChange(e.target.value)} required>
+            <option value="" disabled>Select a department</option>
+            {DEPARTMENTS.map((dept) => <option key={dept} value={dept}>{dept}</option>)}
+            <option value="__other__">Other</option>
+          </select>
+          <input type="hidden" name="department" value={selectedDepartment} />
+        </label>
+        {departmentChoice === "__other__" && (
+          <label className="field">
+            <span>Custom department</span>
+            <input value={customDepartment} onChange={(e) => setCustomDepartment(e.target.value)} required maxLength={100} placeholder="Department name" />
+          </label>
+        )}
+        <label className="field">
+          <span>Job title</span>
+          <select value={jobTitleChoice} onChange={(e) => setJobTitleChoice(e.target.value)} required>
+            <option value="" disabled>Select a job title</option>
+            {titleOptions.map((title) => <option key={title} value={title}>{title}</option>)}
+            <option value="__other__">Other</option>
+          </select>
+          <input type="hidden" name="job_title" value={jobTitleChoice === "__other__" ? customJobTitle : jobTitleChoice} />
+        </label>
+        {jobTitleChoice === "__other__" && (
+          <label className="field">
+            <span>Custom job title</span>
+            <input value={customJobTitle} onChange={(e) => setCustomJobTitle(e.target.value)} required maxLength={100} placeholder="Job title" />
+          </label>
+        )}
+        <label className="field"><span>Start date</span><input name="hire_date" type="date" defaultValue={employee?.hire_date ?? new Date().toISOString().slice(0, 10)} required /></label>
+        {employee && (
+          <label className="field"><span>Employment status</span><select name="status" defaultValue={employee.status}><option>Active</option><option>On leave</option><option>Inactive</option></select></label>
+        )}
+        <div className="form-actions">
+          <button className="button button-outline" type="button" onClick={onCancel}>Cancel</button>
+          <button className="button button-primary" type="submit">{employee ? "Save changes" : "Add employee"}<ArrowRight size={16} /></button>
+        </div>
+      </form>
+    </section>
+  );
 }
 
 function CycleEditor({ onCancel, onSubmit }: { onCancel: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
