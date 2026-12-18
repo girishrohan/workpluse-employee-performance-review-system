@@ -1328,9 +1328,157 @@ th, td { white-space: normal; }
   color: #6b7280;
 }
 
+/* View Tabs: Team Attendance | Pending Leave Requests */
+.ta-view-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid #e5e7eb;
+  padding-bottom: 12px;
+}
+.ta-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border: 1px solid #e5e7eb;
+  border-bottom: 2px solid transparent;
+  border-radius: 8px 8px 0 0;
+  background: #fff;
+  color: #6b7280;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  margin-bottom: -1px;
+}
+.ta-tab:hover {
+  background: #f8fafc;
+  color: #0e7a6d;
+  border-color: #d1d5db;
+}
+.ta-tab-active {
+  background: #fff;
+  color: #0e7a6d;
+  border-color: #d1d5db #d1d5db #fff;
+  border-bottom-color: #fff;
+  margin-bottom: -1px;
+}
+.ta-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  margin-left: 6px;
+  border-radius: 10px;
+  background: #fee2e2;
+  color: #991b1b;
+  font-size: 11px;
+  font-weight: 700;
+}
+.ta-tab-active .ta-badge {
+  background: #fecaca;
+  color: #991b1b;
+}
+
+/* Pending Leave Request Cards */
+.ta-leave-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 20px 20px;
+}
+.ta-leave-card {
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 16px;
+  background: #fff;
+}
+.ta-leave-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.ta-leave-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ta-leave-person-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ta-leave-person-id {
+  font-size: 11px;
+  color: #6b7280;
+}
+.ta-leave-person-dept {
+  font-size: 11px;
+  color: #6b7280;
+}
+.ta-leave-meta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.ta-leave-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #f3f4f6;
+  color: #374151;
+  font-size: 11px;
+  font-weight: 600;
+}
+.ta-leave-chip-type {
+  background: #dcfce7;
+  color: #15803d;
+}
+.ta-leave-reason {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: #374151;
+}
+.ta-leave-actions {
+  display: flex;
+  gap: 8px;
+}
+.ta-leave-reject {
+  color: #dc2626;
+  border-color: #fecaca;
+  background: #fff;
+}
+.ta-leave-reject:hover {
+  border-color: #dc2626;
+  color: #dc2626;
+  background: #fef2f2;
+}
+
 @media (max-width: 900px) {
   .ta-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ta-view-tabs {
+    flex-direction: column;
+    align-items: stretch;
+    border-bottom: none;
+  }
+  .ta-tab {
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    margin-bottom: 0;
+  }
+  .ta-tab-active {
+    border-color: #0e7a6d;
+    border-bottom-color: #0e7a6d;
   }
   .ta-filter-bar {
     flex-direction: column;
@@ -1366,16 +1514,25 @@ th, td { white-space: normal; }
   .ta-card {
     padding: 14px;
   }
-  .leave-card {
+  .leave-card,
+  .ta-leave-card {
     padding: 14px;
   }
-  .leave-card-head {
+  .leave-card-head,
+  .ta-leave-head {
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
   }
-  .leave-card-meta {
+  .leave-card-meta,
+  .ta-leave-meta {
     flex-direction: column;
     align-items: flex-start;
+  }
+  .ta-leave-actions {
+    flex-direction: column;
+  }
+  .ta-leave-actions .button {
+    width: 100%;
   }
 }

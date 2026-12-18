@@ -26,6 +26,7 @@ import {
 import { formatDateLabel } from "@/lib/attendance/time";
 
 type Notice = { tone: "success" | "error"; text: string } | null;
+type View = "team" | "leaves";
 
 const STATUS_OPTIONS: Array<{ value: "" | AttendanceStatus; label: string }> = [
   { value: "", label: "All" },
@@ -71,12 +72,21 @@ function estimateTotalHours(checkInTime: string | null): string {
   return "8.0h";
 }
 
-export function AdminAttendanceTracker() {
+export function AdminAttendanceTracker({
+  role,
+  employeeName,
+  employeeCode,
+}: {
+  role: string;
+  employeeName: string;
+  employeeCode: string | null;
+}) {
   const [date, setDate] = useState("");
   const [department, setDepartment] = useState("");
   const [status, setStatus] = useState<"" | AttendanceStatus>("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
+  const [view, setView] = useState<View>("team");
   const [notice, setNotice] = useState<Notice>(null);
   const [reviewing, setReviewing] = useState<LeaveRequestRecord | null>(null);
   const [reviewNote, setReviewNote] = useState("");
@@ -96,9 +106,7 @@ export function AdminAttendanceTracker() {
 
   const activeDate = date || data?.date || new Date().toISOString().slice(0, 10);
   const counts = data?.counts;
-  const visibleLeaves = (data?.leaves ?? []).filter((leave) =>
-    leave.status === "Pending"
-  );
+  const pendingLeaves = (data?.leaves ?? []).filter((leave) => leave.status === "Pending");
   const pendingCount = data?.leaveSummary.pending ?? 0;
 
   const PAGE_SIZE = 25;
@@ -130,7 +138,10 @@ export function AdminAttendanceTracker() {
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || "We couldn't save that review.");
 
-      setNotice({ tone: "success", text: payload.message ?? `Leave ${decision.toLowerCase()}.` });
+      setNotice({
+        tone: "success",
+        text: payload.message ?? `Leave ${decision.toLowerCase()}.`,
+      });
       setReviewing(null);
       setReviewNote("");
       await mutate();
@@ -193,7 +204,28 @@ export function AdminAttendanceTracker() {
         </div>
       )}
 
-      {/* Top Summary Strip */}
+      {/* View Tabs */}
+      <div className="ta-view-tabs">
+        <button
+          type="button"
+          className={`ta-tab ${view === "team" ? "ta-tab-active" : ""}`}
+          onClick={() => setView("team")}
+          aria-label="Team Attendance"
+        >
+          Team Attendance
+        </button>
+        <button
+          type="button"
+          className={`ta-tab ${view === "leaves" ? "ta-tab-active" : ""}`}
+          onClick={() => setView("leaves")}
+          aria-label="Pending Leave Requests"
+        >
+          Pending Leave Requests
+          <span className="ta-badge">{pendingCount}</span>
+        </button>
+      </div>
+
+      {/* Top Summary Strip (always visible) */}
       <div className="ta-summary">
         <article className="ta-card ta-card-present">
           <div className="ta-card-label">Present</div>
@@ -217,75 +249,71 @@ export function AdminAttendanceTracker() {
         </article>
       </div>
 
-      {/* Compact Filter Bar */}
-      <div className="ta-filter-bar">
-        <div className="ta-filter-group">
-          <label className="ta-filter-label">Date</label>
-          <input
-            type="date"
-            value={date}
-            onChange={(event) => {
-              setDate(event.target.value);
-              setPage(1);
-            }}
-            aria-label="Attendance date"
-          />
-        </div>
-        <div className="ta-filter-group">
-          <label className="ta-filter-label">Department</label>
-          <select
-            value={department}
-            onChange={(event) => {
-              setDepartment(event.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">All departments</option>
-            {(data?.departments ?? []).map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="ta-filter-group">
-          <label className="ta-filter-label">Status</label>
-          <select
-            value={status}
-            onChange={(event) => {
-              setStatus(event.target.value as "" | AttendanceStatus);
-              setPage(1);
-            }}
-          >
-            {STATUS_OPTIONS.map((option) => (
-              <option key={option.label} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="ta-filter-group ta-filter-search">
-          <label className="ta-filter-label">Search</label>
-          <div className="ta-search-wrap">
-            <Search size={14} aria-hidden="true" />
-            <input
-              value={query}
-              placeholder="Name or ID"
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setPage(1);
-              }}
-            />
-          </div>
-        </div>
-      </div>
-
-      {isLoading && !data ? (
-        <div className="loading-panel" role="status">
-          Loading the attendance tracker…
-        </div>
-      ) : (
+      {view === "team" ? (
         <>
+          {/* Compact Filter Bar */}
+          <div className="ta-filter-bar">
+            <div className="ta-filter-group">
+              <label className="ta-filter-label">Date</label>
+              <input
+                type="date"
+                value={date}
+                onChange={(event) => {
+                  setDate(event.target.value);
+                  setPage(1);
+                }}
+                aria-label="Attendance date"
+              />
+            </div>
+            <div className="ta-filter-group">
+              <label className="ta-filter-label">Department</label>
+              <select
+                value={department}
+                onChange={(event) => {
+                  setDepartment(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">All departments</option>
+                {(data?.departments ?? []).map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="ta-filter-group">
+              <label className="ta-filter-label">Status</label>
+              <select
+                value={status}
+                onChange={(event) => {
+                  setStatus(event.target.value as "" | AttendanceStatus);
+                  setPage(1);
+                }}
+              >
+                {STATUS_OPTIONS.map((option) => (
+                  <option key={option.label} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="ta-filter-group ta-filter-search">
+              <label className="ta-filter-label">Search</label>
+              <div className="ta-search-wrap">
+                <Search size={14} aria-hidden="true" />
+                <input
+                  value={query}
+                  placeholder="Name or ID"
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setPage(1);
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
           <section className="panel ta-roster-panel" aria-labelledby="roster-title">
             <div className="panel-toolbar ta-roster-head">
               <div>
@@ -385,20 +413,29 @@ export function AdminAttendanceTracker() {
               </div>
             )}
           </section>
-
-          {pendingCount > 0 && (
-            <section className="panel ta-leave-panel" aria-labelledby="leaves-title">
-              <div className="panel-toolbar ta-leave-head">
-                <div>
-                  <h2 id="leaves-title">Pending Leave Requests</h2>
-                  <p>{pendingCount} request{pendingCount === 1 ? "" : "s"} awaiting your review</p>
-                </div>
+        </>
+      ) : (
+        <>
+          <section className="panel ta-leaves-panel" aria-labelledby="leaves-title">
+            <div className="panel-toolbar ta-leave-head">
+              <div>
+                <h2 id="leaves-title">Pending Leave Requests</h2>
+                <p>{pendingCount} request{pendingCount === 1 ? "" : "s"} awaiting your review</p>
               </div>
-              <div className="leave-list">
-                {visibleLeaves.map((leave) => (
-                  <article key={leave.id} className="leave-card">
-                    <div className="leave-card-head">
-                      <div className="person-cell ta-person-cell">
+            </div>
+
+            {pendingLeaves.length === 0 ? (
+              <div className="empty-state">
+                <span className="empty-state-icon"><CalendarCheck2 size={19} /></span>
+                <h3>No pending leave requests</h3>
+                <p>All leave requests have been reviewed.</p>
+              </div>
+            ) : (
+              <div className="ta-leave-cards">
+                {pendingLeaves.map((leave) => (
+                  <article key={leave.id} className="ta-leave-card">
+                    <div className="ta-leave-head">
+                      <div className="ta-leave-person">
                         <span className="person-avatar">
                           {leave.employeeName
                             .split(" ")
@@ -407,67 +444,60 @@ export function AdminAttendanceTracker() {
                             .join("")
                             .toUpperCase()}
                         </span>
-                        <span>
+                        <div className="ta-leave-person-info">
                           <strong>{leave.employeeName}</strong>
-                          <small>{leave.department}</small>
-                        </span>
+                          <span className="ta-leave-person-id">{leave.employeeCode}</span>
+                          <span className="ta-leave-person-dept">{leave.department}</span>
+                        </div>
                       </div>
-                      <span className={`status-pill ${leaveTone(leave.status)}`}>
+                      <span className={`status-pill status-pending`}>
                         <i />
-                        {leave.status}
+                        Pending
                       </span>
                     </div>
-                    <div className="leave-card-meta">
-                      <span className="leave-chip leave-chip-type">{leave.leaveType}</span>
-                      <span className="leave-chip">
+                    <div className="ta-leave-meta">
+                      <span className="ta-leave-chip ta-leave-chip-type">{leave.leaveType}</span>
+                      <span className="ta-leave-chip">
                         {leave.startDate === leave.endDate
                           ? formatDateLabel(leave.startDate)
                           : `${formatDateLabel(leave.startDate)} – ${formatDateLabel(leave.endDate)}`}
                       </span>
-                      <span className="leave-chip">
+                      <span className="ta-leave-chip">
                         {leave.days} {leave.days === 1 ? "day" : "days"}
                       </span>
                     </div>
-                    <p className="leave-card-reason">{leave.reason}</p>
-                    {leave.status === "Pending" ? (
-                      <div className="leave-card-actions">
-                        <button
-                          type="button"
-                          className="button button-primary button-sm"
-                          onClick={() => decide(leave, "Approved")}
-                          disabled={reviewBusy}
-                        >
-                          {actionId === leave.id ? (
-                            <Loader2 size={14} className="spin" aria-hidden="true" />
-                          ) : (
-                            <Check size={14} aria-hidden="true" />
-                          )}
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          className="button button-outline button-sm"
-                          onClick={() => {
-                            setReviewing(leave);
-                            setReviewNote("");
-                          }}
-                          disabled={reviewBusy}
-                        >
-                          <X size={14} aria-hidden="true" />
-                          Reject
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="reviewed-mark">
-                        Reviewed{" "}
-                        {leave.reviewedAt ? formatDateLabel(leave.reviewedAt.slice(0, 10)) : "—"}
-                      </span>
-                    )}
+                    <p className="ta-leave-reason">{leave.reason}</p>
+                    <div className="ta-leave-actions">
+                      <button
+                        type="button"
+                        className="button button-primary button-sm"
+                        onClick={() => decide(leave, "Approved")}
+                        disabled={reviewBusy || actionId === leave.id}
+                      >
+                        {actionId === leave.id ? (
+                          <Loader2 size={14} className="spin" aria-hidden="true" />
+                        ) : (
+                          <Check size={14} aria-hidden="true" />
+                        )}
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        className="button button-outline button-sm ta-leave-reject"
+                        onClick={() => {
+                          setReviewing(leave);
+                          setReviewNote("");
+                        }}
+                        disabled={reviewBusy || actionId === leave.id}
+                      >
+                        <X size={14} aria-hidden="true" />
+                        Reject
+                      </button>
+                    </div>
                   </article>
                 ))}
-              </div>
+              </div>) }
             </section>
-          )}
         </>
       )}
 

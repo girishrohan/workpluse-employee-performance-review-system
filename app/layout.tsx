@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { DM_Sans, Manrope } from "next/font/google";
 import "./globals.css";
-import { SwrProvider } from "@/components/swr-provider";
 import { getSiteUrl, SITE_NAME } from "@/lib/seo";
 
 const dmSans = DM_Sans({
@@ -48,7 +47,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" className={`${dmSans.variable} ${manrope.variable}`}>
       <body>
-        <SwrProvider>{children}</SwrProvider>
+        {children}
       </body>
     </html>
   );
