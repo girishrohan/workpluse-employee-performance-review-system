@@ -427,7 +427,7 @@ export function FaceCheckIn({
         ) : (
           <button className="button button-primary button-full" type="button" onClick={startCamera}>
             <Camera size={16} aria-hidden="true" />
-            Check in now
+            Start face check-in
           </button>
         )}
       </div>

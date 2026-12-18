@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db/client';
 import { requireApiUser } from '@/lib/auth/api-guard';
 
-export const dynamic = 'force-dynamic';
-
 export async function PUT(request: NextRequest) {
   const auth = await requireApiUser(['admin', 'hr']);
   if (auth.response) return auth.response;

@@ -4,8 +4,6 @@ import { WorkspaceView, type WorkspaceSection } from "@/components/workspace-vie
 import { requirePageRole } from "@/lib/auth/dal";
 import { pageMetadata } from "@/lib/seo";
 
-export const dynamic = 'force-dynamic';
-
 const sections = new Set<string>(["employees", "cycles", "assessments", "reviews", "my-reviews", "team-reviews", "review-management"]);
 
 const sectionMetadata: Record<string, { title: string; description: string }> = {
@@ -39,28 +37,20 @@ export default async function SectionPage({ params }: { params: Promise<{ sectio
     if (role === "employee" && section !== "my-reviews") redirect("/my-reviews");
     if (role === "manager" && section !== "team-reviews" && section !== "my-reviews") redirect("/team-reviews");
     if (role === "hr" && section !== "review-management") redirect("/review-management");
-    if ((role === "admin" || role === "super_admin") && section !== "reviews") redirect("/reviews");
+    if (role === "admin" || role === "super_admin") redirect("/dashboard?notice=reviews_admin");
   }
 
   // Managers can also view their own review via my-reviews; allow it.
   if (section === "my-reviews" && role !== "employee" && role !== "manager") {
     if (role === "hr") redirect("/review-management");
-    if (role === "admin" || role === "super_admin") redirect("/reviews");
     redirect("/dashboard");
   }
   if (section === "team-reviews" && role !== "manager") {
     if (role === "employee") redirect("/my-reviews");
     if (role === "hr") redirect("/review-management");
-    if (role === "admin" || role === "super_admin") redirect("/reviews");
     redirect("/dashboard");
   }
   if (section === "review-management" && role !== "hr") {
-    if (role === "employee") redirect("/my-reviews");
-    if (role === "manager") redirect("/team-reviews");
-    if (role === "admin" || role === "super_admin") redirect("/reviews");
-    redirect("/dashboard");
-  }
-  if (section === "reviews" && !(role === "admin" || role === "super_admin" || role === "hr")) {
     if (role === "employee") redirect("/my-reviews");
     if (role === "manager") redirect("/team-reviews");
     redirect("/dashboard");

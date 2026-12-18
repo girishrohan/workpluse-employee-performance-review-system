@@ -12,7 +12,6 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock3,
-  Cog,
   Download,
   FileText,
   RefreshCw,
@@ -113,70 +112,10 @@ export function ReviewWorkspace({
   }
 
   if (isAdmin) {
-    const cycleStats = cycles.map((cycle) => ({
-      ...cycle,
-      assessmentCount: assessments.filter((a) => a.cycle_id === cycle.id).length,
-    }));
-
     return (
       <section className="panel">
-        <div className="panel-toolbar">
-          <div>
-            <p className="eyebrow">REVIEW GOVERNANCE</p>
-            <h2>Review cycles overview</h2>
-            <p>System-level view of review cycles. Individual scores, feedback, calibration, and release are owned by HR.</p>
-          </div>
-        </div>
-
-        <section className="panel" style={{ marginTop: 16 }}>
-          <div className="panel-toolbar">
-            <div>
-              <p className="eyebrow">CYCLE STATUS</p>
-              <h3>Cycle status summary</h3>
-              <p>{cycles.length} review cycle{cycles.length !== 1 ? "s" : ""} across the workspace.</p>
-            </div>
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 12, padding: "0 20px 20px" }}>
-            {cycleStats.length ? cycleStats.map((cycle) => (
-              <div key={cycle.id} className="panel" style={{ padding: 16, border: "1px solid var(--line)", background: "var(--surface)" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, marginBottom: 8 }}>
-                  <div>
-                    <div style={{ fontWeight: 700, color: "var(--ink)", fontSize: 15 }}>{cycle.name}</div>
-                    <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-                      {cycle.starts_on && cycle.ends_on ? `${new Date(cycle.starts_on).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })} – ${new Date(cycle.ends_on).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : "Date range not set"}
-                    </div>
-                  </div>
-                  <span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Completed" ? "status-muted" : "status-pending"}`}>
-                    <i />{cycle.status}
-                  </span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line-strong)" }}>
-                  <span style={{ fontSize: 12, color: "var(--muted)" }}>Assessments recorded</span>
-                  <span style={{ fontSize: 18, fontWeight: 800, color: "var(--ink)" }}>{cycle.assessmentCount}</span>
-                </div>
-              </div>
-            )) : (
-              <div className="empty-state" style={{ textAlign: "left", padding: 20 }}>
-                <h3>No review cycles yet</h3>
-                <p>HR can create review cycles in Review Management.</p>
-              </div>
-            )}
-          </div>
-        </section>
-
-        <section className="panel" style={{ marginTop: 16 }}>
-          <div className="panel-toolbar">
-            <div>
-              <p className="eyebrow">ADMIN TOOLS</p>
-              <h3>Quick links</h3>
-              <p>Manage people and system settings from here.</p>
-            </div>
-          </div>
-          <div style={{ display: "flex", gap: 12, padding: "0 20px 20px" }}>
-            <Link className="button button-primary" href="/employees"><Users size={16} aria-hidden="true" /> People</Link>
-            <Link className="button button-outline" href="/settings"><Cog size={16} aria-hidden="true" /> Settings</Link>
-          </div>
-        </section>
+        <div className="panel-toolbar"><div><p className="eyebrow">REVIEWS</p><h2>Private review content is restricted</h2><p>Admins manage users, roles, and system settings. HR owns review cycles, evaluations, calibration, and release.</p></div><span className="panel-icon"><ShieldCheck size={19} /></span></div>
+        <div className="empty-state"><h3>Go to your admin tools</h3><p>Use Employees for directory/org structure, Settings for roles/security, and Dashboard for system operations.</p><div style={{ display: "flex", gap: 8, justifyContent: "center", flexWrap: "wrap" }}><Link className="button button-outline button-sm" href="/employees">Employees</Link><Link className="button button-outline button-sm" href="/settings">Settings</Link></div></div>
       </section>
     );
   }
@@ -219,7 +158,7 @@ function EmployeeReviews({ participant, cycle, config, busy, run, selected, setS
   useEffect(() => { if (p) setSelected(p); }, [p?.id]);
 
   const selfDone = !!p?.self_submitted_at;
-  const peerDone = !!p?.peer_submitted_at;
+  const peerDone = !!p?.peer_submitted_at; // may not be required for everyone
   const released = !!p?.released_at || p?.status === "released" || p?.status === "acknowledged";
   const acknowledged = !!p?.acknowledged_at || p?.status === "acknowledged";
   const step1: "done" | "current" | "todo" = selfDone ? "done" : "current";
@@ -228,88 +167,53 @@ function EmployeeReviews({ participant, cycle, config, busy, run, selected, setS
 
   return (
     <>
+      <section className="panel">
+        <div className="panel-toolbar"><div><h2>How this works</h2><p>Complete each step when it becomes available. Your manager and HR handle the rest.</p></div><span className="panel-icon"><ClipboardCheck size={19} /></span></div>
+        <Stepper steps={[{ label: "Self-review", state: step1 }, { label: "Peer feedback", state: step2 }, { label: "Final result & sign-off", state: step3 }]} />
+      </section>
+
       {!p ? (
-        <section className="panel"><div className="empty-state"><h3>You're not in this review cycle yet</h3><p>When HR adds you to {cycle?.name || "a cycle"}, your steps will appear here.</p></div></section>
+        <section className="panel"><div className="empty-state"><h3>You’re not in this review cycle yet</h3><p>When HR adds you to {cycle?.name || "a cycle"}, your steps will appear here.</p></div></section>
       ) : (
-        <section className="panel review-journey-card">
-          <div className="panel-toolbar">
-            <div>
-              <p className="eyebrow">YOUR REVIEW</p>
-              <h2>{cycle?.name || "Current review cycle"}</h2>
-              <p>Complete each step in order. Everything you need is here.</p>
-            </div>
-            <span className={`status-pill ${acknowledged ? "status-active" : released ? "status-pending" : "status-muted"}`}><i />{acknowledged ? "Completed" : released ? "Ready to sign off" : "In progress"}</span>
-          </div>
+        <div className="dashboard-grid">
+          <section className="panel dashboard-panel">
+            <div className="panel-toolbar"><div><p className="eyebrow">STEP 1</p><h2>Self-review</h2><p>Tell your manager what you accomplished and where you want support.</p></div><span className={`status-pill ${selfDone ? "status-active" : "status-pending"}`}><i />{selfDone ? "Submitted" : "Action needed"}</span></div>
+            {selfDone ? <div className="empty-state"><h3>Self-review submitted</h3><p>Submitted on {fmt(p.self_submitted_at)}. You can still view your review progress here.</p></div> : (
+              <form className="data-form" onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); run("Self-review submitted", async () => { await postJson({ action: "submit-entry", participant_id: p.id, stage: "self", rating: fd.get("rating") ? Number(fd.get("rating")) : null, comment: String(fd.get("comment") || ""), submit: true }); }); }}>
+                <label className="field"><span>Self rating (optional)</span><input name="rating" type="number" min="0" max="100" step="0.1" placeholder="e.g. 4 or 85" /></label>
+                <label className="field field-wide"><span>Your accomplishments & notes</span><textarea name="comment" rows={5} required placeholder="What did you accomplish? What was challenging? What support do you need?" /></label>
+                <div className="form-actions"><button className="button button-primary" type="submit" disabled={busy!==null}>Submit self-review</button></div>
+              </form>
+            )}
+          </section>
 
-          <Stepper steps={[
-            { label: "1. Self-Review", state: step1 },
-            { label: "2. Peer Feedback", state: step2 },
-            { label: "3. Final Result & Sign-Off", state: step3 },
-          ]} />
+          <section className="panel dashboard-panel">
+            <div className="panel-toolbar"><div><p className="eyebrow">STEP 2</p><h2>Peer feedback</h2><p>Give helpful feedback if you were asked to review a teammate.</p></div><span className={`status-pill ${peerDone ? "status-active" : "status-muted"}`}><i />{peerDone ? "Submitted" : "Optional / when requested"}</span></div>
+            <div className="empty-state"><h3>{peerDone ? "Peer feedback submitted" : "No peer feedback pending here"}</h3><p>{peerDone ? `Submitted on ${fmt(p.peer_submitted_at)}.` : "If your HR team assigns peer feedback requests, complete them from the review actions provided for that cycle. You can still continue with your own review steps."}</p></div>
+          </section>
 
-          <div className="review-steps-stack">
-            <div className={`review-step-block ${selfDone ? "is-done" : "is-current"}`}>
-              <div className="review-step-head">
-                <div>
-                  <p className="eyebrow">STEP 1</p>
-                  <h3>Self-Review</h3>
-                  <p>Share what went well and where you want support.</p>
+          <section className="panel dashboard-panel" style={{ gridColumn: "1 / -1" }}>
+            <div className="panel-toolbar"><div><p className="eyebrow">STEP 3</p><h2>Final result & sign-off</h2><p>After HR releases your review, you can acknowledge it here.</p></div><span className={`status-pill ${acknowledged ? "status-active" : released ? "status-pending" : "status-muted"}`}><i />{acknowledged ? "Acknowledged" : released ? "Ready to acknowledge" : "Waiting for release"}</span></div>
+            {!released ? (
+              <div className="empty-state"><h3>Final result not released yet</h3><p>Your manager and HR are still completing the review. You’ll see your score and feedback here once it’s released.</p></div>
+            ) : (
+              <div style={{ display: "grid", gap: 12 }}>
+                <div className="detail-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 12 }}>
+                  <div className="panel" style={{ padding: 14 }}><span className="label">Final score</span><div style={{ fontSize: 28, fontWeight: 700, color: "#17324d" }}>{p.final_score ?? "—"}</div></div>
+                  <div className="panel" style={{ padding: 14 }}><span className="label">Outcome</span><div style={{ fontWeight: 600 }}>{(p.outcome_tag || "none").replaceAll("_", " ")}</div></div>
+                  <div className="panel" style={{ padding: 14 }}><span className="label">Released</span><div>{fmt(p.released_at)}</div></div>
                 </div>
-                <span className={`status-pill ${selfDone ? "status-active" : "status-pending"}`}><i />{selfDone ? "Submitted" : "To do"}</span>
+                {p.outcome_note && <div className="panel" style={{ padding: 14 }}><span className="label">Feedback / note</span><p style={{ marginTop: 6 }}>{p.outcome_note}</p></div>}
+                {!acknowledged ? <div><button className="button button-primary" type="button" disabled={busy!==null} onClick={() => run("Review acknowledged", async () => { await postJson({ action: "acknowledge", participant_id: p.id }); })}><CheckCircle2 size={15}/> Acknowledge review</button></div> : <p style={{ color: "#1f7a55", fontWeight: 600 }}>You acknowledged this review on {fmt(p.acknowledged_at)}.</p>}
               </div>
-              {selfDone ? (
-                <p className="muted-note">Submitted on {fmt(p.self_submitted_at)}.</p>
-              ) : (
-                <form className="data-form" onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); run("Self-review submitted", async () => { await postJson({ action: "submit-entry", participant_id: p.id, stage: "self", rating: fd.get("rating") ? Number(fd.get("rating")) : null, comment: String(fd.get("comment") || ""), submit: true }); }); }}>
-                  <label className="field field-wide"><span>Your self-review</span><textarea name="comment" rows={5} required placeholder="What did you accomplish? What was challenging? What support do you need?" /></label>
-                  <div className="form-actions"><button className="button button-primary" type="submit" disabled={busy!==null}>Submit self-review</button></div>
-                </form>
-              )}
-            </div>
-
-            <div className={`review-step-block ${peerDone ? "is-done" : selfDone ? "is-current" : ""}`}>
-              <div className="review-step-head">
-                <div>
-                  <p className="eyebrow">STEP 2</p>
-                  <h3>Peer Feedback</h3>
-                  <p>Give helpful feedback if a teammate asked for it.</p>
-                </div>
-                <span className={`status-pill ${peerDone ? "status-active" : "status-muted"}`}><i />{peerDone ? "Submitted" : "When asked"}</span>
-              </div>
-              <p className="muted-note">{peerDone ? `Submitted on ${fmt(p.peer_submitted_at)}.` : "If peer feedback is requested for you, you’ll be able to complete it here. For now, there’s nothing you need to do."}</p>
-            </div>
-
-            <div className={`review-step-block ${acknowledged ? "is-done" : released ? "is-current" : ""}`}>
-              <div className="review-step-head">
-                <div>
-                  <p className="eyebrow">STEP 3</p>
-                  <h3>Final Result & Sign-Off</h3>
-                  <p>Review your final result and confirm you’ve read it.</p>
-                </div>
-                <span className={`status-pill ${acknowledged ? "status-active" : released ? "status-pending" : "status-muted"}`}><i />{acknowledged ? "Signed off" : released ? "Ready" : "Waiting"}</span>
-              </div>
-              {!released ? (
-                <div className="empty-state compact-empty"><h4>Not released yet</h4><p>Your final result will appear here after HR releases it.</p></div>
-              ) : (
-                <div className="data-form">
-                  <div className="field"><span className="label">Final score</span><div style={{ fontSize: 28, fontWeight: 800, color: "#101828" }}>{p.final_score ?? "-"} <span style={{ fontSize: 14, fontWeight: 500, color: "#667085" }}>/ 100</span></div></div>
-                  {p.outcome_note && <div className="field field-wide"><span className="label">Notes</span><p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{p.outcome_note}</p></div>}
-                  <div className="form-actions">
-                    {!acknowledged ? (
-                      <button className="button button-primary" type="button" disabled={busy!==null} onClick={() => run("Review acknowledged", async () => { await postJson({ action: "acknowledge", participant_id: p.id }); })}><CheckCircle2 size={15}/> Sign off</button>
-                    ) : (
-                      <p className="muted-note" style={{ color: "#1f7a55", fontWeight: 600 }}>Signed off on {fmt(p.acknowledged_at)}.</p>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
+            )}
+          </section>
+        </div>
       )}
     </>
   );
 }
+
 
 function ManagerReviews({ participants, cycleId, cycle, config, busy, run, refreshAll, tab, setTab, selected, setSelected }: any) {
   const list: Participant[] = participants || [];

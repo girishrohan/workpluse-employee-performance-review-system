@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
-import { Eye, EyeOff, LockKeyhole, Mail, AlertCircle } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, AlertCircle } from "lucide-react";
 import { rolesForPath, roleRedirect, isUserRole } from "@/lib/auth/roles";
 
 type AuthMode = "login" | "sign-up";
@@ -82,6 +82,11 @@ const SAFE_DESTINATIONS = new Set([
   "/settings",
 ]);
 
+/**
+ * Only known workspace pages can be used as post-auth destinations. The proxy
+ * and page guards enforce access too; this avoids 404s, API redirects, and
+ * redirect loops from a crafted `?next=` value.
+ */
 function getSafeDestination(rawNext: string | null, role: unknown): string {
   const fallback = isUserRole(role) ? roleRedirect(role) : "/dashboard";
   if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//") || /[\\\r\n]/.test(rawNext)) {
@@ -152,6 +157,8 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
         return;
       }
 
+      // Login honors a safe `next`; sign-up always uses the server-confirmed
+      // role so a new account cannot land in an admin-only page.
       const destination = isSignup
         ? getSafeDestination(
             typeof data.redirectUrl === "string" ? data.redirectUrl : null,
@@ -171,22 +178,19 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
   return (
     <main className="auth-page">
       <div className="auth-aside" aria-hidden="true">
-        <div className="auth-aside-top">
-          <span className="brand-mark" aria-hidden="true" />
-          <span>WorkPulse</span>
-        </div>
+        <div className="auth-aside-top"><div className="brand-mark" aria-hidden="true" /><span>WorkPulse</span></div>
         <div className="auth-aside-content">
+          <span className="eyebrow eyebrow-light">WorkPulse</span>
           <h2>Reviews, feedback, and team records in one place.</h2>
           <p>Bring reviews, progress, and people into focus — in one place.</p>
+          <div className="auth-orbit"><span className="orbit-dot dot-one" /><span className="orbit-dot dot-two" /><span className="orbit-dot dot-three" /><div className="orbit-center">W</div></div>
         </div>
         <span className="auth-aside-foot">Employee reviews and people operations.</span>
       </div>
       <section className="auth-panel">
-        <Link href="/" className="auth-panel-brand" aria-label="WorkPulse home">
-          <span className="brand-mark" aria-hidden="true" />
-          <span>WorkPulse</span>
-        </Link>
+        <Link href="/" className="auth-panel-brand" aria-label="WorkPulse home"><span className="brand-mark" aria-hidden="true" /><span>WorkPulse</span></Link>
         <div className="auth-card">
+          <p className="eyebrow">{isSignup ? "Create an account" : "Sign in"}</p>
           <h1>{isSignup ? "Set up your account" : "Sign in to WorkPulse"}</h1>
           <p className="auth-copy">{isSignup ? "Use your work email. An administrator can assign your role after setup." : "Use your work email and password."}</p>
 
@@ -251,7 +255,7 @@ export function AuthForm({ mode }: { mode: AuthMode }) {
                 <Link href="/auth/forgot-password">Forgot password?</Link>
               </div>
             )}
-            <button className="button button-primary button-full" type="submit" disabled={pending}>{pending ? "Please wait…" : isSignup ? "Create account" : "Sign in"}</button>
+            <button className="button button-primary button-full" type="submit" disabled={pending}>{pending ? "Please wait…" : isSignup ? "Create account" : "Sign in"}<ArrowRight size={17} aria-hidden="true" /></button>
           </form>
 
           <p className="auth-switch">{isSignup ? "Already have an account?" : "New to WorkPulse?"} <Link href={isSignup ? "/auth/login" : "/auth/sign-up"}>{isSignup ? "Sign in" : "Create an account"}</Link></p>

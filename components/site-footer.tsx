@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Mail, Phone } from "lucide-react";
 
 export function SiteFooter() {
   return (
@@ -10,19 +11,30 @@ export function SiteFooter() {
             <span>WorkPulse</span>
           </Link>
           <p>Employee reviews, attendance, and people operations in one workspace.</p>
+          <div className="footer-contact">
+            <a href="mailto:hello@workpulse.app">
+              <Mail size={14} aria-hidden="true" />
+              hello@workpulse.app
+            </a>
+            <a href="tel:+18005550142">
+              <Phone size={14} aria-hidden="true" />
+              +1 (800) 555-0142
+            </a>
+          </div>
         </div>
 
         <nav className="footer-nav" aria-label="Footer navigation">
           <div className="footer-column">
-            <strong>Product</strong>
+            <h3>Product</h3>
             <ul>
               <li><Link href="/auth/sign-up">Get started</Link></li>
               <li><Link href="/auth/login">Sign in</Link></li>
-              <li><Link href="/#work">What it covers</Link></li>
+              <li><Link href="/#features">Features</Link></li>
+              <li><Link href="/#how-it-works">How it works</Link></li>
             </ul>
           </div>
           <div className="footer-column">
-            <strong>Company</strong>
+            <h3>Company</h3>
             <ul>
               <li><Link href="/about">About</Link></li>
               <li><Link href="/contact">Contact</Link></li>
@@ -30,7 +42,7 @@ export function SiteFooter() {
             </ul>
           </div>
           <div className="footer-column">
-            <strong>Legal</strong>
+            <h3>Legal</h3>
             <ul>
               <li><Link href="/legal/privacy">Privacy</Link></li>
               <li><Link href="/legal/terms">Terms</Link></li>
@@ -42,12 +54,14 @@ export function SiteFooter() {
       </div>
 
       <div className="footer-bottom">
-        <p>© {new Date().getFullYear()} WorkPulse</p>
-        <div className="footer-links">
+        <p>© {new Date().getFullYear()} WorkPulse. All rights reserved.</p>
+        <p className="footer-links">
           <Link href="/legal/privacy">Privacy Policy</Link>
+          <span aria-hidden="true">·</span>
           <Link href="/legal/terms">Terms of Service</Link>
+          <span aria-hidden="true">·</span>
           <Link href="/legal/cookies">Cookie Policy</Link>
-        </div>
+        </p>
       </div>
     </footer>
   );

@@ -64,7 +64,7 @@ function leaveTone(status: LeaveStatus): string {
   return "status-muted";
 }
 
-export function AdminAttendanceTracker({ canReviewLeaves = false }: { canReviewLeaves?: boolean }) {
+export function AdminAttendanceTracker() {
   const [date, setDate] = useState("");
   const [department, setDepartment] = useState("");
   const [status, setStatus] = useState<"" | AttendanceStatus>("");
@@ -165,13 +165,17 @@ export function AdminAttendanceTracker({ canReviewLeaves = false }: { canReviewL
     <>
       <section className="page-heading attendance-heading">
         <div>
-          <p className="eyebrow">TEAM ATTENDANCE</p>
-          <h2 className="attendance-subheading">Who&apos;s in, who&apos;s away.</h2>
-          <p>See check-ins, absences, and leave requests in one place. Late after {data?.lateAfter ?? "09:15"}.</p>
+          <p className="eyebrow">ORGANIZATION ATTENDANCE</p>
+          <h1>Who&apos;s in, who&apos;s away.</h1>
+          <p>
+            Track check-ins across every department, review leave requests, and act on
+            what needs attention. Office time {data?.timezone ?? "your office timezone"} · late after{" "}
+            {data?.lateAfter ?? "09:15"}.
+          </p>
         </div>
         <div className="heading-actions">
           <span className="employee-chip">
-            <ShieldCheck size={14} aria-hidden="true" /> Team view
+            <ShieldCheck size={14} aria-hidden="true" /> Administrator
           </span>
           <button
             className="button button-outline button-sm"
@@ -508,7 +512,7 @@ export function AdminAttendanceTracker({ canReviewLeaves = false }: { canReviewL
                       </small>
                     )}
 
-                    {leave.status === "Pending" && canReviewLeaves ? (
+                    {leave.status === "Pending" ? (
                       <div className="leave-card-actions">
                         <button
                           type="button"

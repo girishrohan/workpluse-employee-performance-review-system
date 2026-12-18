@@ -174,6 +174,7 @@ export function TasksView({ role, fullName }: { role: Role; fullName: string }) 
       <section className="panel tasks-hero">
         <div className="panel-toolbar">
           <div>
+            <p className="eyebrow">{role === "manager" ? "DEPARTMENT TASKS" : "MY TASKS"}</p>
             <h2>
               {role === "manager"
                 ? data?.department
@@ -321,7 +322,7 @@ function ManagerTasks({
         <TaskMetric
           label="Active tasks"
           value={String(summary.total)}
-          foot={`${summary.inProgress} in progress, ${summary.total - summary.inProgress - summary.completed} pending`}
+          foot={`${summary.inProgress} in progress · ${summary.total - summary.inProgress - summary.completed} pending`}
           icon={<ClipboardList size={18} />}
           accent="teal"
         />
@@ -356,7 +357,7 @@ function ManagerTasks({
           </div>
           <div className="tasks-toolbar-actions">
             <button className="button button-outline button-sm" type="button" onClick={onRefresh}>
-              Refresh
+              <RefreshCw size={14} /> Refresh
             </button>
             <label className="tasks-filter">
               <span>Status</span>
@@ -371,7 +372,7 @@ function ManagerTasks({
               <input type="date" value={dueBefore} onChange={(event) => onDueBefore(event.target.value)} />
             </label>
             <button className="button button-primary" type="button" onClick={() => { setEditing(null); setEditorOpen(true); }}>
-              Assign task
+              <Plus size={16} aria-hidden="true" /> Assign task
             </button>
           </div>
         </div>
@@ -464,6 +465,7 @@ function ManagerTasks({
           <section className="panel modal-panel">
             <div className="panel-toolbar">
               <div>
+                <p className="eyebrow">{editing ? "EDIT TASK" : "ASSIGN TASK"}</p>
                 <h2>{editing ? "Update task" : "New department task"}</h2>
                 <p>{assigneeData?.department ? `Department: ${assigneeData.department}` : "Pick an employee from your department."}</p>
               </div>
@@ -488,7 +490,7 @@ function ManagerTasks({
                       </option>
                       {(assigneeData?.assignees ?? []).map((assignee) => (
                         <option key={assignee.id} value={assignee.id}>
-                          {assignee.fullName} {assignee.jobTitle}
+                          {assignee.fullName} · {assignee.jobTitle}
                           {assignee.employeeCode ? ` (${assignee.employeeCode})` : ""}
                         </option>
                       ))}
@@ -602,7 +604,7 @@ function EmployeeTasks({
         <TaskMetric
           label="Assigned to me"
           value={String(summary.total)}
-          foot={`${summary.inProgress} in progress, ${summary.total - summary.inProgress - summary.completed} pending`}
+          foot={`${summary.inProgress} in progress · ${summary.total - summary.inProgress - summary.completed} pending`}
           icon={<ClipboardList size={18} />}
           accent="teal"
         />

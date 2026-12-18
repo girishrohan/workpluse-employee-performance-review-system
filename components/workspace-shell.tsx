@@ -1,16 +1,15 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { motion, AnimatePresence } from "framer-motion";
 import { useSWRConfig } from "swr";
 import {
   Activity,
   ArrowUpRight,
   Briefcase,
-  ChevronLeft,
-  ChevronRight,
+  CalendarDays,
+  ChevronDown,
   ClipboardCheck,
   Clock3,
   Cog,
@@ -24,11 +23,8 @@ import {
 } from "lucide-react";
 import { ForbiddenNotice } from "@/components/forbidden-notice";
 import { WorkspaceUserProvider } from "@/components/workspace-user";
-import { ROLE_LABELS } from "@/lib/auth/roles";
+import { ROLE_LABELS, canViewDirectory } from "@/lib/auth/roles";
 import type { UserRole } from "@/lib/auth/types";
-
-const COLLAPSED_WIDTH = 72;
-const EXPANDED_WIDTH = 260;
 
 type NavItem = {
   href: string;
@@ -39,35 +35,21 @@ type NavItem = {
 
 const ALL_ROLES: readonly UserRole[] = ["admin", "hr", "manager", "employee"];
 const PEOPLE_ROLES: readonly UserRole[] = ["admin", "hr", "manager"];
+/** Department tasks are a manager-employee workflow; admin/HR are excluded. */
 const TASK_ROLES: readonly UserRole[] = ["manager", "employee"];
 const HR_ROLES: readonly UserRole[] = ["hr"];
 
-const navSections: Array<{ id: string; label: string; items: NavItem[] }> = [
-  {
-    id: "apps",
-    label: "APPS",
-    items: [
-      { href: "/dashboard", label: "Home", icon: LayoutDashboard, roles: ALL_ROLES },
-      { href: "/employees", label: "Employees", icon: Users, roles: PEOPLE_ROLES },
-      { href: "/tasks", label: "Tasks", icon: ListChecks, roles: TASK_ROLES },
-      { href: "/my-reviews", label: "My Reviews", icon: ClipboardCheck, roles: ["employee"] },
-      { href: "/team-reviews", label: "Team Reviews", icon: ClipboardCheck, roles: ["manager"] },
-      { href: "/review-management", label: "Review Management", icon: ClipboardCheck, roles: ["hr"] },
-      { href: "/reviews", label: "Review hub", icon: Activity, roles: ["admin", "super_admin"] },
-      { href: "/attendance", label: "Attendance", icon: Clock3, roles: ALL_ROLES },
-    ],
-  },
-  {
-    id: "explore",
-    label: "EXPLORE",
-    items: [{ href: "/recruitment", label: "Recruitment", icon: Briefcase, roles: HR_ROLES }],
-  },
-];
-
-const accountItems: Array<{ href: string | null; label: string; icon: typeof LayoutDashboard }> = [
-  { href: "/profile", label: "My profile", icon: UserRound },
-  { href: "/settings", label: "Settings", icon: Cog },
-  { href: null, label: "Sign out", icon: LogOut },
+const navigation: NavItem[] = [
+  { href: "/dashboard", label: "Overview", icon: LayoutDashboard, roles: ALL_ROLES },
+  { href: "/employees", label: "Employees", icon: Users, roles: PEOPLE_ROLES },
+  { href: "/recruitment", label: "Recruitment", icon: Briefcase, roles: HR_ROLES },
+  { href: "/tasks", label: "Tasks", icon: ListChecks, roles: TASK_ROLES },
+  { href: "/my-reviews", label: "My Reviews", icon: ClipboardCheck, roles: ["employee"] },
+  { href: "/team-reviews", label: "Team Reviews", icon: ClipboardCheck, roles: ["manager"] },
+  { href: "/review-management", label: "Review Management", icon: ClipboardCheck, roles: ["hr"] },
+  { href: "/attendance", label: "Attendance", icon: Clock3, roles: ALL_ROLES },
+  { href: "/profile", label: "My profile", icon: UserRound, roles: ALL_ROLES },
+  { href: "/settings", label: "Settings", icon: Cog, roles: ALL_ROLES },
 ];
 
 export function WorkspaceShell({
@@ -88,7 +70,7 @@ export function WorkspaceShell({
   const pathname = usePathname();
   const router = useRouter();
   const { mutate: clearSwrCache } = useSWRConfig();
-  const [collapsed, setCollapsed] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
@@ -97,17 +79,10 @@ export function WorkspaceShell({
   const sidebarRef = useRef<HTMLElement>(null);
   const menuToggleRef = useRef<HTMLButtonElement>(null);
 
-  const visibleSections = navSections.map((section) => ({
-    ...section,
-    items: section.items.filter((item) => item.roles.includes(role)),
-  }));
-
+  const navigationItems = navigation.filter((item) => item.roles.includes(role));
   const displayName = fullName?.trim() || email.split("@")[0];
   const accountMenuId = "workspace-account-menu";
   const accountTriggerId = "workspace-account-trigger";
-
-  const activeItem =
-    visibleSections.flatMap((s) => s.items).find((item) => item.href === pathname);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 820px)");
@@ -118,20 +93,43 @@ export function WorkspaceShell({
   }, []);
 
   useEffect(() => {
-    setAccountOpen(false);
+    closeNavigation();
   }, [pathname]);
 
   useEffect(() => {
+    if (!menuOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    sidebarRef.current?.querySelector<HTMLElement>(".nav-link")?.focus();
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        menuToggleRef.current?.focus();
+      }
+    }
+
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [menuOpen]);
+
+  useEffect(() => {
     if (!accountOpen) return;
+
     function handlePointerDown(event: PointerEvent) {
-      const target = event.target as Node;
-      if (accountRef.current && !accountRef.current.contains(target)) {
+      if (accountRef.current && !accountRef.current.contains(event.target as Node)) {
         setAccountOpen(false);
       }
     }
+
     function handleEscape(event: KeyboardEvent) {
       if (event.key === "Escape") setAccountOpen(false);
     }
+
     document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleEscape);
     return () => {
@@ -146,24 +144,48 @@ export function WorkspaceShell({
   }, [accountOpen]);
 
   function closeNavigation() {
+    setMenuOpen(false);
     setAccountOpen(false);
-    if (isMobile) setCollapsed(false);
   }
 
   function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const items = Array.from(accountMenuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+
+    const items = Array.from(
+      accountMenuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []
+    );
     if (items.length === 0) return;
+
     event.preventDefault();
     const currentIndex = items.indexOf(document.activeElement as HTMLElement);
-    const nextIndex = currentIndex === -1 ? 0 : event.key === "ArrowDown" ? (currentIndex + 1) % items.length : (currentIndex - 1 + items.length) % items.length;
+    const nextIndex =
+      currentIndex === -1
+        ? 0
+        : event.key === "ArrowDown"
+          ? (currentIndex + 1) % items.length
+          : (currentIndex - 1 + items.length) % items.length;
     items[nextIndex]?.focus();
   }
 
-  function toggleCollapse() {
-    // Pure state toggle — no layout property reads (getBoundingClientRect / offsetWidth)
-    // to avoid forced reflows. Widths are CSS constants animated by framer-motion.
-    setCollapsed((prev) => !prev);
+  function handleSidebarKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
+    if (!menuOpen || event.key !== "Tab") return;
+
+    const focusable = Array.from(
+      sidebarRef.current?.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      ) ?? []
+    );
+    if (focusable.length === 0) return;
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 
   async function signOut() {
@@ -174,108 +196,81 @@ export function WorkspaceShell({
     } catch (error) {
       console.error("Sign-out request failed", error);
     }
+    // Prevent cross-user stale data when another account signs in next.
     await clearSwrCache(() => true, undefined, { revalidate: false }).catch(() => undefined);
     router.replace("/auth/login");
     router.refresh();
   }
 
-  const sidebarWidth = collapsed ? COLLAPSED_WIDTH : EXPANDED_WIDTH;
-
   return (
     <div className="workspace-frame">
-      <motion.aside
+      <aside
         id="workspace-sidebar"
         ref={sidebarRef}
-        className={`sidebar panda ${collapsed ? "sidebar-collapsed" : "sidebar-expanded"}`}
-        aria-hidden={isMobile && !collapsed}
-        inert={isMobile && !collapsed}
-        initial={{ width: COLLAPSED_WIDTH }}
-        animate={{ width: sidebarWidth }}
-        transition={{ type: "spring", stiffness: 320, damping: 32, duration: 0.35 }}
-        style={{ overflowX: collapsed ? "hidden" : "visible" }}
+        className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}
+        aria-hidden={isMobile && !menuOpen}
+        inert={isMobile && !menuOpen}
+        onKeyDown={handleSidebarKeyDown}
       >
-        {/* Top header: brand + collapse toggle */}
-        <header className="panda-header" ref={sidebarRef}>
-          <Link
-            href="/dashboard"
-            className="panda-brand"
-            aria-label="WorkPulse home"
-            onClick={closeNavigation}
-          >
-            <span className="brand-mark" aria-hidden="true" />
-            {!collapsed && <span className="panda-brand-text">WorkPulse</span>}
-          </Link>
-          <button
-            type="button"
-            className="panda-collapse-btn"
-            onClick={toggleCollapse}
-            aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
-            title={collapsed ? "Expand navigation" : "Collapse navigation"}
-          >
-            <motion.span
-              initial={{ rotate: 0 }}
-              animate={{ rotate: collapsed ? 180 : 0 }}
-              transition={{ type: "spring", stiffness: 320, damping: 32 }}
-              className="collapse-chevron"
-              aria-hidden="true"
-            >
-              <ChevronLeft size={16} />
-            </motion.span>
-          </button>
-        </header>
-
-        <nav className="panda-nav" aria-label="Main navigation">
-          {visibleSections.map((section) => {
-            const items = section.items.filter((item) => item.roles.includes(role));
-            if (items.length === 0) return null;
+        <Link href="/dashboard" className="brand-lockup" aria-label="WorkPulse overview" onClick={closeNavigation}>
+          <span className="brand-mark" aria-hidden="true" />
+          <span>workpulse</span>
+        </Link>
+        <div className="workspace-switcher">
+          <span className="workspace-avatar">{email.slice(0, 1).toUpperCase()}</span>
+          <span className="workspace-name">
+            <strong>My workspace</strong>
+            <small>{canViewDirectory(role) ? "Team workspace" : "Personal workspace"}</small>
+          </span>
+        </div>
+        <p className="nav-caption">WORKSPACE</p>
+        <nav className="side-nav" aria-label="Main navigation">
+          {navigationItems.map(({ href, label, icon: Icon }) => {
+            const active = pathname === href || (href === "/dashboard" && pathname === "/");
             return (
-              <section key={section.id} className="panda-section">
-                <h2 className="panda-section-header">{section.label}</h2>
-                {items.map((item) => {
-                  const Icon = item.icon;
-                  const active = pathname === item.href || (item.href === "/dashboard" && pathname === "/");
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className={`panda-link ${active ? "panda-link-active" : ""}`}
-                      onClick={closeNavigation}
-                      aria-current={active ? "page" : undefined}
-                      title={item.label}
-                    >
-                      <span className="panda-link-icon">
-                        <Icon size={18} strokeWidth={active ? 2 : 1.4} aria-hidden="true" />
-                      </span>
-                      {!collapsed && <span className="panda-link-label">{item.label}</span>}
-                    </Link>
-                  );
-                })}
-              </section>
+              <Link
+                key={href}
+                href={href}
+                onClick={closeNavigation}
+                className={`nav-link ${active ? "nav-link-active" : ""}`}
+                aria-current={active ? "page" : undefined}
+              >
+                <Icon size={18} strokeWidth={active ? 2.2 : 1.8} aria-hidden="true" />
+                <span>{label}</span>
+                {active && <span className="nav-active-mark" />}
+              </Link>
             );
           })}
         </nav>
+        <div className="sidebar-bottom">
+          <div className="sidebar-note">
+            <span className="note-icon"><Activity size={16} aria-hidden="true" /></span>
+            <div><strong>Keep growing</strong><span>Small steps make lasting progress.</span></div>
+          </div>
 
-        <div className="panda-bottom" ref={accountRef}>
-          <div className="account-section">
+          <div className="account-control" ref={accountRef}>
             <button
               id={accountTriggerId}
-              className="panda-account-btn"
+              className="profile-button"
               type="button"
               onClick={() => setAccountOpen((open) => !open)}
               aria-haspopup="menu"
               aria-controls={accountMenuId}
               aria-expanded={accountOpen}
-              aria-label="Account menu"
-              title={displayName}
             >
               <span className="profile-avatar">{displayName.slice(0, 1).toUpperCase()}</span>
-              {!collapsed && <span className="panda-account-label">Account</span>}
+              <span className="profile-copy">
+                <strong>{displayName}</strong>
+                <small>{email}</small>
+              </span>
+              <span className={`role-badge role-${role}`}>{ROLE_LABELS[role]}</span>
+              <ChevronDown size={15} aria-hidden="true" />
             </button>
 
             {accountOpen && (
               <div
                 id={accountMenuId}
-                className="account-menu panda-account-menu"
+                className="profile-menu"
                 role="menu"
                 aria-labelledby={accountTriggerId}
                 ref={accountMenuRef}
@@ -294,69 +289,61 @@ export function WorkspaceShell({
                 </div>
                 <div className="account-menu-divider" />
                 <p className="account-menu-label">YOUR ACCOUNT</p>
-                {accountItems.map((item) => {
-                  if (item.href === null) {
-                    return (
-                      <button
-                        key={item.label}
-                        className="account-signout"
-                        type="button"
-                        role="menuitem"
-                        onClick={signOut}
-                        disabled={signingOut}
-                      >
-                        <LogOut size={16} aria-hidden="true" />
-                        <span>{signingOut ? "Signing out..." : "Sign out"}</span>
-                      </button>
-                    );
-                  }
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      role="menuitem"
-                      onClick={closeNavigation}
-                    >
-                      <item.icon size={16} aria-hidden="true" />
-                      <span>{item.label}</span>
-                    </Link>
-                  );
-                })}
+                <Link href="/profile" role="menuitem" onClick={closeNavigation}>
+                  <UserRound size={16} aria-hidden="true" />
+                  <span>
+                    <strong>My profile</strong>
+                    <small>Identity and feedback summary</small>
+                  </span>
+                </Link>
+                <Link href="/settings" role="menuitem" onClick={closeNavigation}>
+                  <Cog size={16} aria-hidden="true" />
+                  <span>
+                    <strong>Settings</strong>
+                    <small>Security and preferences</small>
+                  </span>
+                </Link>
+                <div className="account-menu-divider" />
+                <button
+                  className="account-signout"
+                  type="button"
+                  role="menuitem"
+                  onClick={signOut}
+                  disabled={signingOut}
+                >
+                  <LogOut size={16} aria-hidden="true" />
+                  {signingOut ? "Signing out..." : "Sign out"}
+                </button>
               </div>
             )}
           </div>
         </div>
-      </motion.aside>
-
-      {isMobile && collapsed && (
+      </aside>
+      {menuOpen && (
         <button
           type="button"
           className="mobile-menu-backdrop"
           aria-label="Close navigation"
-          onClick={() => setCollapsed(false)}
+          onClick={() => setMenuOpen(false)}
         />
       )}
-
-      <motion.div
-        className="main-column panda-main-column"
-        initial={{ marginLeft: COLLAPSED_WIDTH }}
-        animate={{ marginLeft: sidebarWidth }}
-        transition={{ type: "spring", stiffness: 320, damping: 32, duration: 0.35 }}
-      >
+      <div className="main-column">
         <header className="topbar">
           <button
             ref={menuToggleRef}
-            type="button"
             className="mobile-menu-toggle"
-            aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
-            onClick={toggleCollapse}
+            type="button"
+            aria-label={menuOpen ? "Close navigation" : "Open navigation"}
+            aria-controls="workspace-sidebar"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((open) => !open)}
           >
-            <X size={20} aria-hidden="true" />
+            {menuOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
           </button>
           <div className="breadcrumb">
             <span>Workspace</span>
             <span className="breadcrumb-slash">/</span>
-            <strong>{activeItem?.label ?? "Overview"}</strong>
+            <strong>{navigationItems.find((item) => item.href === pathname)?.label ?? "Overview"}</strong>
           </div>
           <div className="topbar-actions">
             <span className={`role-badge role-${role}`}>{ROLE_LABELS[role]}</span>
@@ -365,15 +352,18 @@ export function WorkspaceShell({
           </div>
         </header>
         <main className="workspace-main">
-          <Suspense fallback={null}><ForbiddenNotice /></Suspense>
+          <Suspense fallback={null}>
+            <ForbiddenNotice />
+          </Suspense>
           <WorkspaceUserProvider userId={userId} role={role}>{children}</WorkspaceUserProvider>
         </main>
         <footer className="workspace-footer">
           <Link href="/dashboard">WorkPulse</Link>
-          <span>Employee reviews and people operations</span>
+          <span>Performance with purpose</span>
           <span>© {new Date().getFullYear()} WorkPulse</span>
         </footer>
-      </motion.div>
+      </div>
     </div>
   );
 }
+
