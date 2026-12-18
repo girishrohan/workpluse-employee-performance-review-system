@@ -979,3 +979,136 @@ th, td { white-space: normal; }
   .leave-actions { flex-wrap: wrap; }
   .leave-actions .button { width: 100%; }
 }
+
+/* Employee review journey card */
+.review-journey-card {
+  padding: 0;
+}
+.review-journey-card .panel-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 20px 12px;
+}
+.review-journey-card .panel-toolbar h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.review-journey-card .panel-toolbar p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #6b7280;
+}
+.review-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 0 20px 20px;
+}
+.review-step-block {
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 20px;
+  background: #fff;
+}
+.review-step-block.is-current {
+  border-color: #0e7a6d;
+  background: #f8fdfc;
+}
+.review-step-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.review-step-header h3 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.review-step-header p {
+  margin: 0;
+  font-size: 13px;
+  color: #6b7280;
+}
+.review-step-done,
+.review-step-pending,
+.review-step-waiting {
+  color: #6b7280;
+  font-size: 13px;
+}
+.review-step-result {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.review-score-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.review-score-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #6b7280;
+}
+.review-score-value {
+  font-size: 32px;
+  font-weight: 800;
+  color: #111827;
+}
+.review-step-field {
+  margin-bottom: 8px;
+}
+.review-step-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: #6b7280;
+  margin-bottom: 4px;
+}
+
+/* Attendance workspace tabs */
+.attendance-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.attendance-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.attendance-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: #fff;
+  color: #6b7280;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+}
+.attendance-tab:hover {
+  background: #f8fafc;
+  color: #0e7a6d;
+  border-color: #0e7a6d;
+}
+.attendance-tab-active {
+  background: #0e7a6d;
+  color: #fff;
+  border-color: #0e7a6d;
+}

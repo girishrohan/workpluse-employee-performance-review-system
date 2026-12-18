@@ -167,48 +167,130 @@ function EmployeeReviews({ participant, cycle, config, busy, run, selected, setS
 
   return (
     <>
-      <section className="panel">
-        <div className="panel-toolbar"><div><h2>How this works</h2><p>Complete each step when it becomes available. Your manager and HR handle the rest.</p></div><span className="panel-icon"><ClipboardCheck size={19} /></span></div>
-        <Stepper steps={[{ label: "Self-review", state: step1 }, { label: "Peer feedback", state: step2 }, { label: "Final result & sign-off", state: step3 }]} />
-      </section>
-
       {!p ? (
         <section className="panel"><div className="empty-state"><h3>You’re not in this review cycle yet</h3><p>When HR adds you to {cycle?.name || "a cycle"}, your steps will appear here.</p></div></section>
       ) : (
-        <div className="dashboard-grid">
-          <section className="panel dashboard-panel">
-            <div className="panel-toolbar"><div><p className="eyebrow">STEP 1</p><h2>Self-review</h2><p>Tell your manager what you accomplished and where you want support.</p></div><span className={`status-pill ${selfDone ? "status-active" : "status-pending"}`}><i />{selfDone ? "Submitted" : "Action needed"}</span></div>
-            {selfDone ? <div className="empty-state"><h3>Self-review submitted</h3><p>Submitted on {fmt(p.self_submitted_at)}. You can still view your review progress here.</p></div> : (
-              <form className="data-form" onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); run("Self-review submitted", async () => { await postJson({ action: "submit-entry", participant_id: p.id, stage: "self", rating: fd.get("rating") ? Number(fd.get("rating")) : null, comment: String(fd.get("comment") || ""), submit: true }); }); }}>
-                <label className="field"><span>Self rating (optional)</span><input name="rating" type="number" min="0" max="100" step="0.1" placeholder="e.g. 4 or 85" /></label>
-                <label className="field field-wide"><span>Your accomplishments & notes</span><textarea name="comment" rows={5} required placeholder="What did you accomplish? What was challenging? What support do you need?" /></label>
-                <div className="form-actions"><button className="button button-primary" type="submit" disabled={busy!==null}>Submit self-review</button></div>
-              </form>
-            )}
-          </section>
+        <section className="panel review-journey-card">
+          <div className="panel-toolbar">
+            <div>
+              <h2>Your review: {cycle?.name || "Current cycle"}</h2>
+              <p>Complete each step in order. Your manager and HR handle the rest.</p>
+            </div>
+            <span className={`status-pill ${acknowledged ? "status-active" : released ? "status-pending" : "status-muted"}`}>
+              <i />{acknowledged ? "Completed" : released ? "Ready for sign-off" : "In progress"}
+            </span>
+          </div>
 
-          <section className="panel dashboard-panel">
-            <div className="panel-toolbar"><div><p className="eyebrow">STEP 2</p><h2>Peer feedback</h2><p>Give helpful feedback if you were asked to review a teammate.</p></div><span className={`status-pill ${peerDone ? "status-active" : "status-muted"}`}><i />{peerDone ? "Submitted" : "Optional / when requested"}</span></div>
-            <div className="empty-state"><h3>{peerDone ? "Peer feedback submitted" : "No peer feedback pending here"}</h3><p>{peerDone ? `Submitted on ${fmt(p.peer_submitted_at)}.` : "If your HR team assigns peer feedback requests, complete them from the review actions provided for that cycle. You can still continue with your own review steps."}</p></div>
-          </section>
+          <Stepper steps={[
+            { label: "1. Self-Review", state: step1 },
+            { label: "2. Peer Feedback", state: step2 },
+            { label: "3. Final Result & Sign-Off", state: step3 },
+          ]} />
 
-          <section className="panel dashboard-panel" style={{ gridColumn: "1 / -1" }}>
-            <div className="panel-toolbar"><div><p className="eyebrow">STEP 3</p><h2>Final result & sign-off</h2><p>After HR releases your review, you can acknowledge it here.</p></div><span className={`status-pill ${acknowledged ? "status-active" : released ? "status-pending" : "status-muted"}`}><i />{acknowledged ? "Acknowledged" : released ? "Ready to acknowledge" : "Waiting for release"}</span></div>
-            {!released ? (
-              <div className="empty-state"><h3>Final result not released yet</h3><p>Your manager and HR are still completing the review. You’ll see your score and feedback here once it’s released.</p></div>
-            ) : (
-              <div style={{ display: "grid", gap: 12 }}>
-                <div className="detail-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 12 }}>
-                  <div className="panel" style={{ padding: 14 }}><span className="label">Final score</span><div style={{ fontSize: 28, fontWeight: 700, color: "#17324d" }}>{p.final_score ?? "—"}</div></div>
-                  <div className="panel" style={{ padding: 14 }}><span className="label">Outcome</span><div style={{ fontWeight: 600 }}>{(p.outcome_tag || "none").replaceAll("_", " ")}</div></div>
-                  <div className="panel" style={{ padding: 14 }}><span className="label">Released</span><div>{fmt(p.released_at)}</div></div>
+          <div className="review-step-list">
+            <div className={`review-step-block ${selfDone ? "is-done" : "is-current"}`}>
+              <div className="review-step-header">
+                <div>
+                  <h3>1. Self-Review</h3>
+                  <p>Tell us what you accomplished and where you want support.</p>
                 </div>
-                {p.outcome_note && <div className="panel" style={{ padding: 14 }}><span className="label">Feedback / note</span><p style={{ marginTop: 6 }}>{p.outcome_note}</p></div>}
-                {!acknowledged ? <div><button className="button button-primary" type="button" disabled={busy!==null} onClick={() => run("Review acknowledged", async () => { await postJson({ action: "acknowledge", participant_id: p.id }); })}><CheckCircle2 size={15}/> Acknowledge review</button></div> : <p style={{ color: "#1f7a55", fontWeight: 600 }}>You acknowledged this review on {fmt(p.acknowledged_at)}.</p>}
+                <span className={`status-pill ${selfDone ? "status-active" : "status-pending"}`}>
+                  <i />{selfDone ? "Submitted" : "To do"}
+                </span>
               </div>
-            )}
-          </section>
-        </div>
+              {selfDone ? (
+                <div className="review-step-done">
+                  <p>Submitted on {fmt(p.self_submitted_at)}.</p>
+                </div>
+              ) : (
+                <form className="data-form" onSubmit={(e) => {
+                  e.preventDefault();
+                  const fd = new FormData(e.currentTarget);
+                  run("Self-review submitted", async () => {
+                    await postJson({
+                      action: "submit-entry",
+                      participant_id: p.id,
+                      stage: "self",
+                      rating: fd.get("rating") ? Number(fd.get("rating")) : null,
+                      comment: String(fd.get("comment") || ""),
+                      submit: true,
+                    });
+                  });
+                }}>
+                  <label className="field field-wide">
+                    <span>Your self-review</span>
+                    <textarea name="comment" rows={5} required placeholder="What did you accomplish? What was challenging? What support do you need?" />
+                  </label>
+                  <div className="form-actions">
+                    <button className="button button-primary" type="submit" disabled={busy !== null}>
+                      Submit self-review
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+
+            <div className={`review-step-block ${peerDone ? "is-done" : selfDone ? "is-current" : "is-todo"}`}>
+              <div className="review-step-header">
+                <div>
+                  <h3>2. Peer Feedback</h3>
+                  <p>Give helpful feedback if you were asked to review a teammate.</p>
+                </div>
+                <span className={`status-pill ${peerDone ? "status-active" : "status-muted"}`}>
+                  <i />{peerDone ? "Submitted" : "When requested"}
+                </span>
+              </div>
+              {peerDone ? (
+                <div className="review-step-done">
+                  <p>Submitted on {fmt(p.peer_submitted_at)}.</p>
+                </div>
+              ) : (
+                <div className="review-step-pending">
+                  <p>Your HR team will let you know when peer feedback is requested. For now, there’s nothing you need to do.</p>
+                </div>
+              )}
+            </div>
+
+            <div className={`review-step-block ${acknowledged ? "is-done" : released ? "is-current" : "is-todo"}`}>
+              <div className="review-step-header">
+                <div>
+                  <h3>3. Final Result & Sign-Off</h3>
+                  <p>After HR releases your review, you can see your score and acknowledge it here.</p>
+                </div>
+                <span className={`status-pill ${acknowledged ? "status-active" : released ? "status-pending" : "status-muted"}`}>
+                  <i />{acknowledged ? "Signed off" : released ? "Ready" : "Waiting"}
+                </span>
+              </div>
+              {!released ? (
+                <div className="review-step-waiting">
+                  <p>Your manager and HR are still completing the review. Your score and feedback will appear here once it’s released.</p>
+                </div>
+              ) : (
+                <div className="review-step-result">
+                  <div className="review-score-card">
+                    <span className="review-score-label">Final score</span>
+                    <div className="review-score-value">{p.final_score ?? "—"}</div>
+                  </div>
+                  {p.outcome_note && (
+                    <div className="review-step-field">
+                      <span className="review-step-label">Feedback / note</span>
+                      <p>{p.outcome_note}</p>
+                    </div>
+                  )}
+                  {!acknowledged ? (
+                    <button className="button button-primary" type="button" disabled={busy !== null} onClick={() => run("Review acknowledged", async () => {
+                      await postJson({ action: "acknowledge", participant_id: p.id });
+                    })}>
+                      <CheckCircle2 size={15} /> Acknowledge review
+                    </button>
+                  ) : (
+                    <p style={{ color: "#1f7a55", fontWeight: 600 }}>You acknowledged this review on {fmt(p.acknowledged_at)}.</p>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
       )}
     </>
   );
