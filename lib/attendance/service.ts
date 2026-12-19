@@ -773,21 +773,57 @@ type RosterRow = {
 };
 
 export async function getAdminAttendance(
-  filters: { date?: string | null; department?: string | null; status?: string | null }
+  filters: {
+    date?: string | null;
+    department?: string | null;
+    status?: string | null;
+    role?: string;
+    employeeCode?: string | null;
+    employeeId?: string | null;
+  }
 ): Promise<AdminAttendancePayload> {
   const db = await attendanceDb();
   const now = officeNow();
   const date = asDateKey(filters.date) ?? now.date;
   const department = asText(filters.department);
   const statusFilter = asText(filters.status);
+  const role = filters.role;
+  const employeeCode = filters.employeeCode;
+  const employeeId = filters.employeeId;
+
+  const isAdminOrHr = role === 'admin' || role === 'super_admin' || role === 'hr';
+  const isManager = role === 'manager';
+  const isEmployee = role === 'employee';
+
+  // Build the base roster query
+  let rosterQuery = `SELECT employee_id, employee_code, employee_name, department
+     FROM employees
+     WHERE LOWER(COALESCE(status, 'active')) NOT IN ('inactive', 'terminated')`;
+  const rosterParams: any[] = [];
+
+  if (!isAdminOrHr) {
+    // Non-admin/HR: scope to department (manager) or own record (employee)
+    if (isManager) {
+      if (!department) return {
+        date,
+        timezone: ATTENDANCE_TIMEZONE,
+        lateAfter: LATE_AFTER,
+        counts: { present: 0, late: 0, absent: 0, onLeave: 0, notMarked: 0, total: 0, rate: 0 },
+        departments: [],
+        roster: [],
+        leaves: [],
+        leaveSummary: { pending: 0, approved: 0, rejected: 0 },
+      };
+      rosterQuery += ` AND department = ?`;
+      rosterParams.push(department);
+    } else if (isEmployee) {
+      rosterQuery += ` AND employee_id = ?`;
+      rosterParams.push(employeeId);
+    }
+  }
 
   const rosterRows = await safeAll('admin roster', () =>
-    db.all<RosterRow[]>(
-      `SELECT employee_id, employee_code, employee_name, department
-         FROM employees
-        WHERE LOWER(COALESCE(status, 'active')) NOT IN ('inactive', 'terminated')
-        ORDER BY employee_name`
-    )
+    db.all<RosterRow[]>(rosterQuery, ...rosterParams)
   );
 
   const attendanceRows = await safeAll('admin attendance', () =>
@@ -839,7 +875,6 @@ export async function getAdminAttendance(
   });
 
   // Include attendance/leave rows from accounts without an employee record
-  // (for example the seeded HR account) so they are never invisible.
   const knownEmployees = new Set(rosterRows.map((row) => normalizeId(row.employee_id)));
   const knownNames = new Set(rosterRows.map((row) => row.employee_name));
   for (const record of attendance) {
@@ -859,7 +894,8 @@ export async function getAdminAttendance(
     });
   }
 
-  const baseRoster = department
+  // Apply department filter for org-wide viewers (admin/HR)
+  const baseRoster = department && isAdminOrHr
     ? roster.filter((row) => row.department === department)
     : roster;
 

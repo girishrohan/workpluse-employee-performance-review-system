@@ -3,9 +3,10 @@ import { requireApiUser } from '@/lib/auth/api-guard';
 import { getAdminAttendance } from '@/lib/attendance/service';
 import { attendanceErrorResponse } from '@/lib/attendance/http';
 
-/** Organization-wide attendance tracker with leave review queues. */
+/** Attendance tracker: org-wide for admins/HR, department-scoped for managers,
+ * self-scoped for employees. */
 export async function GET(request: NextRequest) {
-  const auth = await requireApiUser(['admin','super_admin']);
+  const auth = await requireApiUser(['admin','super_admin','hr','manager','employee']);
   if (auth.response) return auth.response;
 
   try {
@@ -15,6 +16,9 @@ export async function GET(request: NextRequest) {
         date: params.get('date'),
         department: params.get('department'),
         status: params.get('status'),
+        role: auth.session.role,
+        employeeCode: auth.session.employeeCode,
+        employeeId: auth.session.userId,
       })
     );
   } catch (error) {

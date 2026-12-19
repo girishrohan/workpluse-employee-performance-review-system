@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import React, { useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
 import {
@@ -681,7 +681,7 @@ export function SettingsView({
 
             case "workspace":
               return (
-                <>
+                <React.Fragment key="workspace">
                   <section key="workspace-workspace" className="settings-panel settings-section" id="workspace">
                     <div className="panel-toolbar">
                       <div>
@@ -791,7 +791,7 @@ export function SettingsView({
                         </button>
                       </div>
                     </section>
-                  </>
+                  </React.Fragment>
               );
           }
         })}
