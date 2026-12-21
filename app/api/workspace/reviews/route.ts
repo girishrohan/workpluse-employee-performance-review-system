@@ -361,7 +361,7 @@ export async function POST(request: NextRequest) {
       if (promotionDecision === "promote" && (!promotedRole || !promotedTitle)) {
         return err("Role and title are required when promoting.");
       }
-      if (!["none", "employee_of_the_month", "employee_of_the_year"].includes(award)) {
+      if (!["none", "employee_of_the_month", "employee_of_the_year", "manager_of_the_month", "manager_of_the_year"].includes(award)) {
         return err("Invalid award.");
       }
 
@@ -409,19 +409,15 @@ export async function POST(request: NextRequest) {
     if (action === "submit-manager-review") {
       if (auth.session.role !== "manager") return err("Forbidden", 403);
       const participantId = String(body.participant_id || "");
-      const workQuality = body.work_quality === null || body.work_quality === undefined || body.work_quality === "" ? null : Number(body.work_quality);
-      const taskDelivery = body.task_delivery === null || body.task_delivery === undefined || body.task_delivery === "" ? null : Number(body.task_delivery);
-      const note = String(body.note || "").trim();
+      const managerScore = body.manager_score === null || body.manager_score === undefined || body.manager_score === "" ? null : Number(body.manager_score);
+      const managerAdvice = String(body.manager_advice || "").trim();
 
       if (!participantId) return err("participant_id is required");
-      if (workQuality === null || workQuality < 1 || workQuality > 5 || !Number.isInteger(workQuality)) {
-        return err("Work quality must be an integer between 1 and 5.");
+      if (managerScore === null || managerScore < 0 || managerScore > 100 || !Number.isInteger(managerScore)) {
+        return err("Score must be an integer between 0 and 100.");
       }
-      if (taskDelivery === null || taskDelivery < 1 || taskDelivery > 5 || !Number.isInteger(taskDelivery)) {
-        return err("Task delivery must be an integer between 1 and 5.");
-      }
-      if (!note) {
-        return err("A short note is required.");
+      if (!managerAdvice) {
+        return err("A short review note is required.");
       }
 
       const participant = await getParticipant(db, participantId);
@@ -432,14 +428,6 @@ export async function POST(request: NextRequest) {
         return err("Forbidden: you can only review employees in your own department.", 403);
       }
 
-      // Average the two ratings into a single 1-5 score, then store via submit-entry path
-      const rating = Math.round(((workQuality + taskDelivery) / 2) * 10) / 10;
-      const comment = `Work Quality: ${workQuality}/5\nTask Delivery: ${taskDelivery}/5\n\n${note}`;
-
-      const config = await getCycleConfig(db, participant.cycle_id);
-      const template = config.template_id ? await db.get<any>("SELECT * FROM review_templates WHERE id=?", config.template_id) : null;
-      const scaleMax = template?.rating_scale_max ? Number(template.rating_scale_max) : 5;
-
       await upsertEntry(db, {
         participantId: participant.id,
         cycleId: participant.cycle_id,
@@ -447,18 +435,23 @@ export async function POST(request: NextRequest) {
         authorUserId: actor.id,
         authorRole: actor.role,
         stage: "manager",
-        rating,
-        comment,
-        responses: { work_quality: workQuality, task_delivery: taskDelivery },
+        rating: managerScore,
+        comment: managerAdvice,
+        responses: { score: managerScore },
         submit: true,
       });
       await markStageSubmitted(db, participant.id, "manager");
-      // Set provisional final score from manager rating if none exists
+      // Set provisional final score from manager score if none exists
       const current = await db.get<any>("SELECT final_score FROM review_participants WHERE id=?", participant.id);
       if (current && current.final_score == null) {
-        const scaled = Math.round((rating / scaleMax) * 1000) / 10;
-        await db.run("UPDATE review_participants SET final_score=?, updated_at=? WHERE id=?", scaled, new Date().toISOString(), participant.id);
+        await db.run("UPDATE review_participants SET final_score=?, updated_at=? WHERE id=?", managerScore, new Date().toISOString(), participant.id);
       }
+      await db.run(
+        `UPDATE review_participants
+          SET manager_score = ?, manager_advice = ?, updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?`,
+        managerScore, managerAdvice, participantId
+      );
 
       await writeAudit(db, {
         entity_type: "participant",
@@ -469,7 +462,7 @@ export async function POST(request: NextRequest) {
         actor_role: actor.role,
         action: "manager_review_submitted",
         old_value: null,
-        new_value: toJson({ work_quality: workQuality, task_delivery: taskDelivery, note }),
+        new_value: toJson({ manager_score: managerScore, manager_advice: managerAdvice }),
         reason: null,
       });
 

@@ -2217,3 +2217,61 @@ th, td { white-space: normal; }
   border-color: var(--teal-dark);
 }
 
+/* Review scoring table inputs */
+.score-input {
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 11px;
+  width: 70px;
+}
+.score-input:focus {
+  border-color: var(--teal-dark);
+  outline: none;
+}
+.note-input {
+  min-height: 56px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 11px;
+  resize: vertical;
+  font-family: inherit;
+}
+.note-input:focus {
+  border-color: var(--teal-dark);
+  outline: none;
+}
+.promotion-select, .award-select {
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 11px;
+}
+.promotion-select:focus, .award-select:focus {
+  border-color: var(--teal-dark);
+  outline: none;
+}
+.title-input {
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 11px;
+  width: 140px;
+}
+.title-input:focus {
+  border-color: var(--teal-dark);
+  outline: none;
+}
+

@@ -10,7 +10,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ClipboardCheck,
   Clock3,
   Cog,
   Download,
@@ -62,13 +61,15 @@ function formatAward(a: string | null): string {
   switch (a) {
     case "employee_of_the_month": return "Employee of the Month";
     case "employee_of_the_year": return "Employee of the Year";
+    case "manager_of_the_month": return "Manager of the Month";
+    case "manager_of_the_year": return "Manager of the Year";
     default: return a;
   }
 }
 
 function awardBadge(award: string | null): React.ReactNode {
   if (!award || award === "none") return null;
-  const color = award === "employee_of_the_year" ? "#b3402e" : award === "employee_of_the_month" ? "#1f7a55" : "#667085";
+  const color = award === "employee_of_the_year" || award === "manager_of_the_year" ? "#b3402e" : award === "employee_of_the_month" || award === "manager_of_the_month" ? "#1f7a55" : "#667085";
   const label = formatAward(award);
   return (
     <span style={{
@@ -88,23 +89,6 @@ function awardBadge(award: string | null): React.ReactNode {
       <Trophy size={11} />
       {label}
     </span>
-  );
-}
-
-function Stepper({ steps }: { steps: { label: string; state: "done" | "current" | "todo" }[] }) {
-  return (
-    <div style={{ display: "grid", gridTemplateColumns: `repeat(${steps.length}, minmax(0,1fr))`, gap: 10, margin: "12px 0 4px" }}>
-      {steps.map((s, i) => (
-        <div key={s.label} style={{ padding: "12px 10px", borderRadius: 10, border: "1px solid #e6ebf0", background: s.state === "done" ? "#f2fbf7" : s.state === "current" ? "#f5f9ff" : "#fafbfc" }}>
-          <div style={{ fontSize: 11, color: "#667085", marginBottom: 3 }}>Step {i + 1}</div>
-          <div style={{ fontWeight: 600, color: "#17324d", display: "flex", gap: 7, alignItems: "center" }}>
-            {s.state === "done" ? <CheckCircle2 size={15} color="#1f7a55" /> : s.state === "current" ? <Clock3 size={15} color="#2f6fed" /> : <span style={{ width: 15, height: 15, borderRadius: 999, border: "1px solid #c9d4df", display: "inline-block" }} />}
-            <span>{s.label}</span>
-          </div>
-          <div style={{ fontSize: 11, marginTop: 3, color: s.state === "done" ? "#1f7a55" : s.state === "current" ? "#2f6fed" : "#667085" }}>{s.state === "done" ? "Completed" : s.state === "current" ? "Your next action" : "Coming up"}</div>
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -134,7 +118,6 @@ export function ReviewWorkspace({
   const { data: participantData, mutate: mutateParticipants, error: partErr } = useSWR(cycleId ? ["review-participants", cycleId, role] : null, () => fetcher(`/api/workspace/reviews?action=participants&cycle_id=${encodeURIComponent(cycleId)}`));
 
   const participants: Participant[] = participantData?.participants ?? [];
-  const config = participantData?.config;
   const [notice, setNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -154,18 +137,18 @@ export function ReviewWorkspace({
   }
 
   if (isManager) {
-    return <ManagerReviews participants={participants} cycle={cycles.find((c) => c.id === cycleId)} config={config} busy={busy} run={run} refreshAll={refreshAll} cycleId={cycleId} setNotice={setNotice} partErr={partErr} />;
+    return <ManagerReviews participants={participants} cycle={cycles.find((c) => c.id === cycleId)} busy={busy} run={run} cycleId={cycleId} setNotice={setNotice} refreshAll={refreshAll} partErr={partErr} />;
   }
 
   // Employee & HR: read-only view of own review
   return (
-    <EmployeeReviews participant={participants[0] ?? null} cycle={cycles.find((c) => c.id === cycleId)} config={config} busy={busy} run={run} isHR={isHR} />
+    <EmployeeReviews participant={participants[0] ?? null} cycle={cycles.find((c) => c.id === cycleId)} busy={busy} run={run} isHR={isHR} />
   );
 }
 
 /* ── Employee / HR read-only review ── */
 
-function EmployeeReviews({ participant, cycle, config, busy, run, isHR }: { participant: Participant | null; cycle: Cycle | undefined; config: any; busy: string | null; run: (label: string, fn: () => Promise<void>) => Promise<void>; isHR: boolean }) {
+function EmployeeReviews({ participant, cycle, busy, run, isHR }: { participant: Participant | null; cycle: Cycle | undefined; busy: string | null; run: (label: string, fn: () => Promise<void>) => Promise<void>; isHR: boolean }) {
   const p: Participant | null = participant;
 
   const released = !!p?.released_at || p?.status === "released" || p?.status === "acknowledged";
@@ -252,49 +235,36 @@ function EmployeeReviews({ participant, cycle, config, busy, run, isHR }: { part
 
 /* ── Manager reviews ── */
 
-function ManagerReviews({ participants, cycle, config, busy, run, refreshAll, cycleId, setNotice, partErr }: { participants: Participant[]; cycle: Cycle | undefined; config: any; busy: string | null; run: (label: string, fn: () => Promise<void>) => Promise<void>; refreshAll: () => Promise<void>; cycleId: string; setNotice: (n: { tone: "success" | "error"; message: string }) => void; partErr: Error | null }) {
-  const [tab, setTab] = useState<"team" | "mine">("team");
-  const [reviewing, setReviewing] = useState<Participant | null>(null);
-  const [drawerBusy, setDrawerBusy] = useState(false);
-  const [reviewBusy, setReviewBusy] = useState(false);
-  const [workQuality, setWorkQuality] = useState<number | null>(null);
-  const [taskDelivery, setTaskDelivery] = useState<number | null>(null);
-  const [note, setNote] = useState("");
+function ManagerReviews({ participants, cycle, busy, run, cycleId, setNotice, refreshAll, partErr }: { participants: Participant[]; cycle: Cycle | undefined; busy: string | null; run: (label: string, fn: () => Promise<void>) => Promise<void>; cycleId: string; setNotice: (n: { tone: "success" | "error"; message: string }) => void; refreshAll: () => Promise<void>; partErr: Error | null }) {
+  const [rowScores, setRowScores] = useState<Record<string, number | undefined>>({});
+  const [rowNotes, setRowNotes] = useState<Record<string, string | undefined>>({});
+  const [saving, setSaving] = useState<Record<string, boolean>>({});
 
   const activeParticipants = participants.filter((p) => p.cycle_id === (cycle?.id || ""));
 
-  async function openReview(p: Participant) {
-    setReviewing(p);
-    setWorkQuality(null);
-    setTaskDelivery(null);
-    setNote("");
-  }
+  async function submitManagerReview(p: Participant) {
+    const score = rowScores[p.id];
+    const advice = rowNotes[p.id] || "";
+    if (score == null || !advice) return;
 
-  async function submitManagerReview() {
-    if (!reviewing) return;
-    setReviewBusy(true);
+    setSaving((prev) => ({ ...prev, [p.id]: true }));
     try {
       await postJson({
         action: "submit-manager-review",
-        participant_id: reviewing.id,
-        work_quality: workQuality,
-        task_delivery: taskDelivery,
-        note,
+        participant_id: p.id,
+        manager_score: score,
+        manager_advice: advice,
       });
-      setReviewing(null);
-      setWorkQuality(null);
-      setTaskDelivery(null);
-      setNote("");
+      setNotice({ tone: "success", message: `Review saved for ${p.employee_name}.` });
+      setRowScores((prev) => ({ ...prev, [p.id]: undefined }));
+      setRowNotes((prev) => ({ ...prev, [p.id]: undefined }));
       await refreshAll();
-      setNotice({ tone: "success", message: "Department review submitted." });
     } catch (e: any) {
       setNotice({ tone: "error", message: e?.message || "Failed to submit review." });
     } finally {
-      setReviewBusy(false);
+      setSaving((prev) => ({ ...prev, [p.id]: false }));
     }
   }
-
-  const myParticipant = activeParticipants.find((p) => p.role === "manager") || null;
 
   return (
     <div className="stack-gap">
@@ -305,219 +275,101 @@ function ManagerReviews({ participants, cycle, config, busy, run, refreshAll, cy
           <div>
             <p className="eyebrow">MANAGER REVIEWS</p>
             <h2>Team Reviews: {cycle?.name || "Current cycle"}</h2>
-            <p>Evaluate your department's employees. Submit a department performance review for each team member.</p>
-          </div>
-          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-            <button className={`mgr-tab ${tab === "team" ? "mgr-tab-active" : ""}`} type="button" onClick={() => setTab("team")}>
-              <Users size={15} aria-hidden="true" />
-              Team Reviews
-            </button>
-            <button className={`mgr-tab ${tab === "mine" ? "mgr-tab-active" : ""}`} type="button" onClick={() => setTab("mine")}>
-              <UserRound size={15} aria-hidden="true" />
-              My Review
-            </button>
+            <p>Score your department's employees (0–100) and add a short review note.</p>
           </div>
         </div>
       </section>
 
-      {tab === "team" ? (
-        <section className="panel" style={{ marginTop: 16 }}>
-          <div className="table-wrap" style={{ padding: "0 20px 20px" }}>
-            <table>
-              <thead>
-                <tr>
-                  <th>Employee</th>
-                  <th>Department</th>
-                  <th>Role</th>
-                  <th>Status</th>
-                  <th>Action</th>
-                </tr>
-              </thead>
-              <tbody>
-                {activeParticipants.length ? activeParticipants.map((p) => (
-                  <tr key={p.id}>
-                    <td data-label="Employee">
-                      <div className="person-cell ta-person-cell">
-                        <span className="person-avatar">
-                          {p.employee_name.split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase()}
-                        </span>
-                        <span>
-                          <strong>{p.employee_name}</strong>
-                          <small>{p.employee_code}</small>
-                        </span>
-                      </div>
-                      {awardBadge(p.award)}
-                    </td>
-                    <td data-label="Department">{p.department}</td>
-                    <td data-label="Role">{p.role || p.job_title || "—"}</td>
-                    <td data-label="Status">
-                      <span className={`status-pill ${p.manager_score ? "status-active" : "status-pending"}`}>
-                        <i />{p.manager_score ? "Reviewed" : "Pending"}
+      <section className="panel" style={{ marginTop: 16 }}>
+        <div className="table-wrap" style={{ padding: "0 20px 20px" }}>
+          <table>
+            <thead>
+              <tr>
+                <th>Employee</th>
+                <th>Department</th>
+                <th>Role</th>
+                <th>Score (0–100)</th>
+                <th>Review Note</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {activeParticipants.length ? activeParticipants.map((p) => (
+                <tr key={p.id}>
+                  <td data-label="Employee">
+                    <div className="person-cell ta-person-cell">
+                      <span className="person-avatar">
+                        {p.employee_name.split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase()}
                       </span>
-                    </td>
-                    <td data-label="Action">
-                      <button
-                        className="button button-primary button-sm"
-                        type="button"
-                        onClick={() => openReview(p)}
-                      >
-                        Review
-                      </button>
-                    </td>
-                  </tr>
-                )) : (
-                  <tr>
-                    <td colSpan={5}>
-                      <div className="empty-state" style={{ textAlign: "center", padding: 20 }}>
-                        <h3>No team members found</h3>
-                        <p>No employees in your department are part of this review cycle.</p>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ) : (
-        <section className="panel" style={{ marginTop: 16 }}>
-          <div className="panel-toolbar">
-            <div>
-              <p className="eyebrow">MY REVIEW</p>
-              <h2>Your Review</h2>
-              <p>View your own final score and admin feedback.</p>
-            </div>
-          </div>
-          <div style={{ padding: "0 20px 20px" }}>
-            {myParticipant ? (
-              <>
-                {myParticipant.admin_score != null && (
-                  <div className="metric-grid" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 12, marginBottom: 16 }}>
-                    <article className="metric-card metric-teal">
-                      <div className="metric-top"><span>Final Admin Score</span></div>
-                      <div className="metric-value-row"><strong>{myParticipant.admin_score}</strong></div>
-                      <p>Official admin assessment</p>
-                    </article>
-                    <article className="metric-card metric-navy">
-                      <div className="metric-top"><span>Your Self Score</span></div>
-                      <div className="metric-value-row"><strong>{myParticipant.manager_score ?? "—"}</strong></div>
-                      <p>Department preliminary</p>
-                    </article>
-                    <article className="metric-card metric-amber">
-                      <div className="metric-top"><span>Promotion</span></div>
-                      <div className="metric-value-row"><strong>{myParticipant.promotion_decision && myParticipant.promotion_decision !== "keep_current" ? formatPromotionDecision(myParticipant.promotion_decision) : "—"}</strong></div>
-                      <p>{myParticipant.promoted_role ? `→ ${myParticipant.promoted_role}` : ""}</p>
-                    </article>
-                  </div>
-                )}
-                <div className="review-step-field" style={{ marginBottom: 12 }}>
-                  <span style={{ fontSize: 11, color: "#667085", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px", display: "block", marginBottom: 6 }}>Improvement Advice</span>
-                  {myParticipant.admin_advice ? <p style={{ color: "#17324d", margin: 0, fontSize: 13, lineHeight: 1.6 }}>{myParticipant.admin_advice}</p> : <p style={{ color: "#9aa7b0", fontSize: 12, fontStyle: "italic" }}>No improvement advice has been provided yet.</p>}
-                </div>
-                <div className="review-step-field" style={{ marginBottom: 12 }}>
-                  <span style={{ fontSize: 11, color: "#667085", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px", display: "block", marginBottom: 6 }}>Manager Feedback</span>
-                  {myParticipant.manager_advice ? <p style={{ color: "#17324d", margin: 0, fontSize: 13, lineHeight: 1.6 }}>{myParticipant.manager_advice}</p> : <p style={{ color: "#9aa7b0", fontSize: 12, fontStyle: "italic" }}>No manager feedback yet.</p>}
-                </div>
-                {!myParticipant.acknowledged_at && myParticipant.released_at && (
-                  <button className="button button-primary" type="button" disabled={busy !== null} onClick={() => run("Review acknowledged", async () => {
-                    await postJson({ action: "acknowledge", participant_id: myParticipant.id });
-                  })}><CheckCircle2 size={15} /> Acknowledge review
-                  </button>
-                )}
-                {myParticipant.acknowledged_at && (
-                  <p style={{ color: "#1f7a55", fontWeight: 600, fontSize: 12 }}>You acknowledged this review on {fmt(myParticipant.acknowledged_at)}.</p>
-                )}
-              </>
-            ) : (
-              <div className="empty-state">
-                <h3>Your review is not in this cycle yet</h3>
-                <p>HR will add you to the review cycle when it begins.</p>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* Manager review drawer */}
-      {reviewing && (
-        <div className="confirm-backdrop" onClick={() => !drawerBusy && !reviewBusy && setReviewing(null)}>
-          <div
-            className="review-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="manager-review-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="panel-toolbar">
-              <div>
-                <h2 id="manager-review-title">Department Review — {reviewing.employee_name}</h2>
-                <p>{reviewing.employee_name} · {reviewing.employee_code} · {reviewing.department}</p>
-              </div>
-              <button type="button" className="icon-button" aria-label="Close review" onClick={() => setReviewing(null)}>
-                <X size={16} />
-              </button>
-            </div>
-
-            <form className="data-form" onSubmit={(e) => {
-              e.preventDefault();
-              submitManagerReview();
-            }}>
-              <label className="field field-wide">
-                <span>Work Quality (1–5)</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="5"
-                  step="1"
-                  value={workQuality ?? undefined}
-                  onChange={(e) => setWorkQuality(Number(e.target.value))}
-                  required
-                />
-              </label>
-              <label className="field field-wide">
-                <span>Task Delivery (1–5)</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="5"
-                  step="1"
-                  value={taskDelivery ?? undefined}
-                  onChange={(e) => setTaskDelivery(Number(e.target.value))}
-                  required
-                />
-              </label>
-              <label className="field field-wide">
-                <span>Short Note</span>
-                <textarea
-                  value={note}
-                  rows={4}
-                  required
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="Brief, evidence-based feedback on work quality and task delivery..."
-                ></textarea>
-              </label>
-              <div className="form-actions" style={{ marginTop: 4 }}>
-                <button
-                  className="button button-primary"
-                  type="submit"
-                  disabled={drawerBusy || reviewBusy || !workQuality || !taskDelivery || !note}
-                >
-                  {reviewBusy ? "Saving…" : "Submit Review"}
-                  <Save size={15} />
-                </button>
-                <button
-                  className="button button-outline"
-                  type="button"
-                  onClick={() => setReviewing(null)}
-                  disabled={drawerBusy || reviewBusy}
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </div>
+                      <span>
+                        <strong>{p.employee_name}</strong>
+                        <small>{p.employee_code}</small>
+                      </span>
+                    </div>
+                    {awardBadge(p.award)}
+                  </td>
+                  <td data-label="Department">{p.department}</td>
+                  <td data-label="Role">{p.role || p.job_title || "—"}</td>
+                  <td data-label="Score">
+                    {p.manager_score != null ? (
+                      <span style={{ fontWeight: 600 }}>{p.manager_score}</span>
+                    ) : (
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value={rowScores[p.id] ?? ""}
+                        onChange={(e) => setRowScores((prev) => ({ ...prev, [p.id]: e.target.value ? Number(e.target.value) : undefined }))}
+                        className="score-input"
+                        placeholder="0–100"
+                      />
+                    )}
+                  </td>
+                  <td data-label="Review Note">
+                    {p.manager_advice ? (
+                      <span style={{ fontSize: 11, color: "#17324d", maxWidth: 200, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.manager_advice}</span>
+                    ) : (
+                      <textarea
+                        value={rowNotes[p.id] ?? ""}
+                        rows={2}
+                        onChange={(e) => setRowNotes((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                        placeholder="Short review note…"
+                        className="note-input"
+                      />
+                    )}
+                  </td>
+                  <td data-label="Status">
+                    <span className={`status-pill ${p.manager_score ? "status-active" : "status-pending"}`}>
+                      <i />{p.manager_score ? "Reviewed" : "Pending"}
+                    </span>
+                  </td>
+                  <td data-label="Action">
+                    <button
+                      className="button button-primary button-sm"
+                      type="button"
+                      disabled={saving[p.id] || !p.manager_score && (!rowScores[p.id] || !rowNotes[p.id])}
+                      onClick={() => submitManagerReview(p)}
+                    >
+                      {saving[p.id] ? "Saving…" : "Save"}
+                    </button>
+                  </td>
+                </tr>
+              )) : (
+                <tr>
+                  <td colSpan={7}>
+                    <div className="empty-state" style={{ textAlign: "center", padding: 20 }}>
+                      <h3>No team members found</h3>
+                      <p>No employees in your department are part of this review cycle.</p>
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
-      )}
+      </section>
     </div>
   );
 }
@@ -530,16 +382,6 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
   const [deptFilter, setDeptFilter] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [reviewing, setReviewing] = useState<Participant | null>(null);
-  const [drawerBusy, setDrawerBusy] = useState(false);
-  const [drawerData, setDrawerData] = useState<{ tasks: any; attendance: any } | null>(null);
-  const [reviewBusy, setReviewBusy] = useState(false);
-  const [adminScore, setAdminScore] = useState<number | null>(null);
-  const [adminAdvice, setAdminAdvice] = useState("");
-  const [promotionDecision, setPromotionDecision] = useState<"promote" | "keep_current" | "needs_coaching">("keep_current");
-  const [promotedRole, setPromotedRole] = useState("");
-  const [promotedTitle, setPromotedTitle] = useState("");
-  const [award, setAward] = useState<"none" | "employee_of_the_month" | "employee_of_the_year">("none");
 
   const activeCycle = cycles.find((c: any) => c.id === selectedCycleId) || cycles[0];
   const cycleParticipants = participants.filter((p: any) => p.cycle_id === (activeCycle?.id || ""));
@@ -553,63 +395,50 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
 
   const departments = Array.from(new Set(participants.map((p: any) => p.department))).sort();
 
-  async function fetchDrawerData(p: any) {
-    setDrawerBusy(true);
-    try {
-      const [tasksRes, attRes] = await Promise.all([
-        fetch(`/api/workspace/reviews?action=task-metrics&employee_id=${encodeURIComponent(p.employee_id)}&cycle_id=${encodeURIComponent(activeCycle?.id || "")}`, { cache: "no-store" }),
-        fetch(`/api/attendance/admin-summary?role=admin&target_employee_id=${encodeURIComponent(p.employee_id)}&target_employee_code=${encodeURIComponent(p.employee_code)}`, { cache: "no-store" }),
-      ]);
-      const tasks = tasksRes.ok ? await tasksRes.json() : null;
-      const att = attRes.ok ? await attRes.json() : null;
-      setDrawerData({ tasks, attendance: att });
-    } catch (e) {
-      setDrawerData(null);
-    } finally {
-      setDrawerBusy(false);
-    }
-  }
+  const [editing, setEditing] = useState<Record<string, { score: number | null; advice: string; promotion: "promote" | "keep_current" | "needs_coaching"; promotedTitle: string; award: string } | undefined>>({});
+  const [saving, setSaving] = useState<Record<string, boolean>>({});
 
-  async function openReview(p: any) {
-    setReviewing(p);
-    setAdminScore(p.admin_score ?? null);
-    setAdminAdvice(p.admin_advice || "");
-    setPromotionDecision((p.promotion_decision as "promote" | "keep_current" | "needs_coaching") || "keep_current");
-    setPromotedRole(p.promoted_role || "");
-    setPromotedTitle(p.promoted_title || "");
-    setAward((p.award as "none" | "employee_of_the_month" | "employee_of_the_year") || "none");
-    await fetchDrawerData(p);
-  }
+  async function submitAdminReview(p: Participant) {
+    const values = editing[p.id];
+    if (!values) return;
 
-  async function submitAdminReview() {
-    if (!reviewing) return;
-    setReviewBusy(true);
+    setSaving((prev) => ({ ...prev, [p.id]: true }));
     try {
       await postJson({
         action: "submit-admin-review",
-        participant_id: reviewing.id,
-        admin_score: adminScore,
-        admin_advice: adminAdvice,
-        promotion_decision: promotionDecision,
-        promoted_role: promotedRole,
-        promoted_title: promotedTitle,
-        award,
+        participant_id: p.id,
+        admin_score: values.score,
+        admin_advice: values.advice,
+        promotion_decision: values.promotion,
+        promoted_role: values.promotion === "promote" ? values.promotedTitle : null,
+        promoted_title: values.promotion === "promote" ? values.promotedTitle : null,
+        award: values.award,
       });
-      setReviewing(null);
-      setAdminScore(null);
-      setAdminAdvice("");
-      setPromotionDecision("keep_current");
-      setPromotedRole("");
-      setPromotedTitle("");
-      setAward("none");
-      setDrawerData(null);
+      setNotice({ tone: "success", message: `Review saved for ${p.employee_name}.` });
+      setEditing((prev) => ({ ...prev, [p.id]: undefined }));
       await refreshAll();
-      setNotice({ tone: "success", message: "Review saved." });
     } catch (e: any) {
       setNotice({ tone: "error", message: e?.message || "Failed to save review." });
     } finally {
-      setReviewBusy(false);
+      setSaving((prev) => ({ ...prev, [p.id]: false }));
     }
+  }
+
+  function startEdit(p: Participant) {
+    setEditing((prev) => ({
+      ...prev,
+      [p.id]: {
+        score: p.admin_score ?? null,
+        advice: p.admin_advice || "",
+        promotion: (p.promotion_decision as "promote" | "keep_current" | "needs_coaching") || "keep_current",
+        promotedTitle: p.promoted_title || "",
+        award: p.award || "none",
+      },
+    }));
+  }
+
+  function cancelEdit(pId: string) {
+    setEditing((prev) => ({ ...prev, [pId]: undefined }));
   }
 
   const assessmentCount = activeCycle ? assessments.filter((a: Assessment) => a.cycle_id === activeCycle.id).length : 0;
@@ -680,13 +509,13 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
         </div>
       </section>
 
-      {/* People roster under selected cycle */}
+      {/* Direct scoring table under selected cycle */}
       {activeCycle && (
         <section className="panel" style={{ marginTop: 16 }}>
           <div className="panel-toolbar">
             <div>
-              <h3>People Roster — {activeCycle.name}</h3>
-              <p>Review Employees, HR, and Managers</p>
+              <h3>Work Scoring — {activeCycle.name}</h3>
+              <p>Score Employees, HR, and Managers (0–100). Promotions and awards update employee records immediately.</p>
             </div>
           </div>
 
@@ -736,45 +565,181 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                   <th>Employee</th>
                   <th>Department</th>
                   <th>Role</th>
+                  <th>Score (0–100)</th>
+                  <th>Feedback / Advice</th>
+                  <th>Promotion</th>
+                  <th>Award</th>
                   <th>Status</th>
                   <th>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredParticipants.length ? filteredParticipants.map((p: any) => (
-                  <tr key={p.id}>
-                    <td data-label="Employee">
-                      <div className="person-cell ta-person-cell">
-                        <span className="person-avatar">
-                          {p.employee_name.split(" ").map((part: string) => part[0]).slice(0, 2).join("").toUpperCase()}
+                {filteredParticipants.length ? filteredParticipants.map((p: any) => {
+                  const edit = editing[p.id];
+                  return (
+                    <tr key={p.id}>
+                      <td data-label="Employee">
+                        <div className="person-cell ta-person-cell">
+                          <span className="person-avatar">
+                            {p.employee_name.split(" ").map((part: string) => part[0]).slice(0, 2).join("").toUpperCase()}
+                          </span>
+                          <span>
+                            <strong>{p.employee_name}</strong>
+                            <small>{p.employee_code}</small>
+                          </span>
+                        </div>
+                        {awardBadge(p.award)}
+                      </td>
+                      <td data-label="Department">{p.department}</td>
+                      <td data-label="Role">{p.role || p.job_title || "—"}</td>
+                      <td data-label="Score">
+                        {edit ? (
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="1"
+                            value={edit.score ?? ""}
+                            onChange={(e) => {
+                              setEditing((prev) => ({ ...prev, [p.id]: { ...prev[p.id]!, score: e.target.value ? Number(e.target.value) : null } }));
+                            }}
+                            className="score-input"
+                          />
+                        ) : (
+                          p.admin_score != null ? (
+                            <span style={{ fontWeight: 600 }}>{p.admin_score}</span>
+                          ) : (
+                            <span style={{ color: "#9aa7b0" }}>Not scored</span>
+                          )
+                        )}
+                      </td>
+                      <td data-label="Feedback">
+                        {edit ? (
+                          <textarea
+                            value={edit.advice}
+                            rows={2}
+                            onChange={(e) => {
+                              setEditing((prev) => ({ ...prev, [p.id]: { ...prev[p.id]!, advice: e.target.value } }));
+                            }}
+                            placeholder="Growth advice…"
+                            className="note-input"
+                          />
+                        ) : (
+                          p.admin_advice ? (
+                            <span style={{ fontSize: 11, color: "#17324d", maxWidth: 200, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.admin_advice}</span>
+                          ) : (
+                            <span style={{ fontSize: 11, color: "#9aa7b0" }}>No feedback</span>
+                          )
+                        )}
+                      </td>
+                      <td data-label="Promotion">
+                        {edit ? (
+                          <>
+                            <select
+                              value={edit.promotion}
+                              onChange={(e) => {
+                                const val = e.target.value as "promote" | "keep_current" | "needs_coaching";
+                                setEditing((prev) => {
+                                  const cur = prev[p.id]!;
+                                  return {
+                                    ...prev,
+                                    [p.id]: {
+                                      ...cur,
+                                      promotion: val,
+                                      promotedTitle: val === "promote" ? cur.promotedTitle : "",
+                                    },
+                                  };
+                                });
+                              }}
+                              className="promotion-select"
+                            >
+                              <option value="keep_current">Keep Current</option>
+                              <option value="promote">Promote</option>
+                              <option value="needs_coaching">Needs Coaching</option>
+                            </select>
+                            {edit.promotion === "promote" && (
+                              <input
+                                type="text"
+                                value={edit.promotedTitle}
+                                onChange={(e) => {
+                                  setEditing((prev) => ({ ...prev, [p.id]: { ...prev[p.id]!, promotedTitle: e.target.value } }));
+                                }}
+                                placeholder="New title"
+                                className="title-input"
+                              />
+                            )}
+                          </>
+                        ) : (
+                          p.promotion_decision && p.promotion_decision !== "keep_current" ? (
+                            <span style={{ fontSize: 11, color: "#17324d" }}>{formatPromotionDecision(p.promotion_decision) + (p.promoted_role ? ` → ${p.promoted_role}` : "")}</span>
+                          ) : (
+                            <span style={{ color: "#9aa7b0", fontSize: 11 }}>—</span>
+                          )
+                        )}
+                      </td>
+                      <td data-label="Award">
+                        {edit ? (
+                          <select
+                            value={edit.award}
+                            onChange={(e) => {
+                              const val = e.target.value as "none" | "employee_of_the_month" | "employee_of_the_year" | "manager_of_the_month" | "manager_of_the_year";
+                              setEditing((prev) => {
+                                const cur = prev[p.id]!;
+                                return { ...prev, [p.id]: { ...cur, award: val } };
+                              });
+                            }}
+                            className="award-select"
+                          >
+                            <option value="none">None</option>
+                            <option value="employee_of_the_month">Employee of the Month</option>
+                            <option value="employee_of_the_year">Employee of the Year</option>
+                            <option value="manager_of_the_month">Manager of the Month</option>
+                            <option value="manager_of_the_year">Manager of the Year</option>
+                          </select>
+                        ) : (
+                          awardBadge(p.award) || <span style={{ color: "#9aa7b0", fontSize: 11 }}>—</span>
+                        )}
+                      </td>
+                      <td data-label="Status">
+                        <span className={`status-pill ${p.admin_score ? "status-active" : "status-pending"}`}>
+                          <i />{p.admin_score ? "Reviewed" : "Pending"}
                         </span>
-                        <span>
-                          <strong>{p.employee_name}</strong>
-                          <small>{p.employee_code}</small>
-                        </span>
-                      </div>
-                      {awardBadge(p.award)}
-                    </td>
-                    <td data-label="Department">{p.department}</td>
-                    <td data-label="Role">{p.role || p.job_title || "—"}</td>
-                    <td data-label="Status">
-                      <span className={`status-pill ${p.admin_score ? "status-active" : "status-pending"}`}>
-                        <i />{p.admin_score ? "Reviewed" : "Pending"}
-                      </span>
-                    </td>
-                    <td data-label="Action">
-                      <button
-                        className="button button-primary button-sm"
-                        type="button"
-                        onClick={() => openReview(p)}
-                      >
-                        Review
-                      </button>
-                    </td>
-                  </tr>
-                )) : (
+                      </td>
+                      <td data-label="Action">
+                        {edit ? (
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button
+                              className="button button-primary button-sm"
+                              type="button"
+                              disabled={saving[p.id] || !edit.score || !edit.advice}
+                              onClick={() => submitAdminReview(p)}
+                            >
+                              {saving[p.id] ? "Saving…" : "Save"}
+                            </button>
+                            <button
+                              className="button button-outline button-sm"
+                              type="button"
+                              disabled={saving[p.id]}
+                              onClick={() => cancelEdit(p.id)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            className="button button-outline button-sm"
+                            type="button"
+                            onClick={() => startEdit(p)}
+                          >
+                            Score
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                }) : (
                   <tr>
-                    <td colSpan={5}>
+                    <td colSpan={9}>
                       <div className="empty-state" style={{ textAlign: "center", padding: 20 }}>
                         <h3>No people found</h3>
                         <p>No employees match your search and filters.</p>
@@ -786,193 +751,6 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
             </table>
           </div>
         </section>
-      )}
-
-      {/* Admin review drawer */}
-      {reviewing && (
-        <div className="confirm-backdrop" onClick={() => !drawerBusy && !reviewBusy && setReviewing(null)}>
-          <div
-            className="review-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="admin-review-title"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="panel-toolbar">
-              <div>
-                <h2 id="admin-review-title">Admin Review — {reviewing.employee_name}</h2>
-                <p>{reviewing.employee_name} · {reviewing.employee_code} · {reviewing.department} · {reviewing.role || reviewing.job_title || "—"}</p>
-              </div>
-              <button type="button" className="icon-button" aria-label="Close review" onClick={() => setReviewing(null)}>
-                <X size={16} />
-              </button>
-            </div>
-
-            <form className="data-form" onSubmit={(e) => {
-              e.preventDefault();
-              submitAdminReview();
-            }}>
-              {/* Task / Work Summary */}
-              {drawerData?.tasks && (
-                <section className="review-drawer-section" style={{ marginBottom: 16 }}>
-                  <h3 style={{ fontSize: 12, color: "#667085", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Task / Work Summary</h3>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 10 }}>
-                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "#fbfcfd" }}>
-                      <div style={{ fontSize: 10, color: "#667085", textTransform: "uppercase", letterSpacing: "0.4px", marginBottom: 3 }}>Total Tasks</div>
-                      <div style={{ fontSize: 18, fontWeight: 700, color: "#17324d" }}>{drawerData.tasks.total_tasks ?? 0}</div>
-                    </div>
-                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "#fbfcfd" }}>
-                      <div style={{ fontSize: 10, color: "#667085", textTransform: "uppercase", letterSpacing: "0.4px", marginBottom: 3 }}>Completed</div>
-                      <div style={{ fontSize: 18, fontWeight: 700, color: "#1f7a55" }}>{drawerData.tasks.completed_tasks ?? 0}</div>
-                    </div>
-                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "#fbfcfd" }}>
-                      <div style={{ fontSize: 10, color: "#667085", textTransform: "uppercase", letterSpacing: "0.4px", marginBottom: 3 }}>Overdue</div>
-                      <div style={{ fontSize: 18, fontWeight: 700, color: "#b3402e" }}>{drawerData.tasks.overdue_tasks ?? 0}</div>
-                    </div>
-                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "#fbfcfd" }}>
-                      <div style={{ fontSize: 10, color: "#667085", textTransform: "uppercase", letterSpacing: "0.4px", marginBottom: 3 }}>Completion Rate</div>
-                      <div style={{ fontSize: 18, fontWeight: 700, color: "#17324d" }}>{drawerData.tasks.completion_rate ?? 0}%</div>
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              {/* Attendance Consistency */}
-              {drawerData?.attendance && (
-                <section className="review-drawer-section" style={{ marginBottom: 16 }}>
-                  <h3 style={{ fontSize: 12, color: "#667085", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Attendance Consistency</h3>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 10 }}>
-                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "#fbfcfd" }}>
-                      <div style={{ fontSize: 10, color: "#667085", textTransform: "uppercase", letterSpacing: "0.4px", marginBottom: 3 }}>Present</div>
-                      <div style={{ fontSize: 18, fontWeight: 700, color: "#1f7a55" }}>{drawerData.attendance.counts?.present ?? 0}</div>
-                    </div>
-                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "#fbfcfd" }}>
-                      <div style={{ fontSize: 10, color: "#667085", textTransform: "uppercase", letterSpacing: "0.4px", marginBottom: 3 }}>Late</div>
-                      <div style={{ fontSize: 18, fontWeight: 700, color: "#b3402e" }}>{drawerData.attendance.counts?.late ?? 0}</div>
-                    </div>
-                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "#fbfcfd" }}>
-                      <div style={{ fontSize: 10, color: "#667085", textTransform: "uppercase", letterSpacing: "0.4px", marginBottom: 3 }}>Absent</div>
-                      <div style={{ fontSize: 18, fontWeight: 700, color: "#8a6d1d" }}>{drawerData.attendance.counts?.absent ?? 0}</div>
-                    </div>
-                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "#fbfcfd" }}>
-                      <div style={{ fontSize: 10, color: "#667085", textTransform: "uppercase", letterSpacing: "0.4px", marginBottom: 3 }}>Attendance Rate</div>
-                      <div style={{ fontSize: 18, fontWeight: 700, color: "#17324d" }}>{drawerData.attendance.counts?.rate ?? 0}%</div>
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              {/* Manager Preliminary Review */}
-              {(reviewing.manager_score != null || reviewing.manager_advice) && (
-                <section className="review-drawer-section" style={{ marginBottom: 16 }}>
-                  <h3 style={{ fontSize: 12, color: "#667085", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 8 }}>Manager Preliminary Review</h3>
-                  {reviewing.manager_score != null && (
-                    <div style={{ marginBottom: 8 }}>
-                      <span style={{ fontSize: 11, color: "#667085" }}>Manager Score</span>
-                      <div style={{ fontSize: 16, fontWeight: 700, color: "#17324d" }}>{reviewing.manager_score}</div>
-                    </div>
-                  )}
-                  {reviewing.manager_advice && (
-                    <div>
-                      <span style={{ fontSize: 11, color: "#667085", marginBottom: 4, display: "block" }}>Manager Feedback</span>
-                      <p style={{ color: "#17324d", margin: 0, fontSize: 12 }}>{reviewing.manager_advice}</p>
-                    </div>
-                  )}
-                </section>
-              )}
-
-              {/* Admin Final Score */}
-              <label className="field field-wide">
-                <span>Final Admin Score (1–100)</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  step="1"
-                  value={adminScore ?? undefined}
-                  onChange={(e) => setAdminScore(Number(e.target.value))}
-                  required
-                />
-              </label>
-
-              {/* Growth Advice */}
-              <label className="field field-wide">
-                <span>Growth Advice</span>
-                <textarea
-                  value={adminAdvice}
-                  rows={4}
-                  required
-                  onChange={(e) => setAdminAdvice(e.target.value)}
-                  placeholder="Constructive feedback on how this employee can grow and help the organization..."
-                ></textarea>
-              </label>
-
-              {/* Promotion Decision */}
-              <label className="field field-wide">
-                <span>Promotion Decision</span>
-                <select
-                  value={promotionDecision}
-                  onChange={(e) => {
-                    setPromotionDecision(e.target.value as "promote" | "keep_current" | "needs_coaching");
-                    if (e.target.value !== "promote") {
-                      setPromotedRole("");
-                      setPromotedTitle("");
-                    }
-                  }}
-                >
-                  <option value="keep_current">Keep Current Role</option>
-                  <option value="promote">Promote to Higher Role</option>
-                  <option value="needs_coaching">Needs Coaching</option>
-                </select>
-              </label>
-
-              {promotionDecision === "promote" && (
-                <>
-                  <label className="field field-wide">
-                    <span>New Title</span>
-                    <input
-                      value={promotedTitle}
-                      onChange={(e) => setPromotedTitle(e.target.value)}
-                      placeholder="e.g. Senior Software Engineer"
-                    />
-                  </label>
-                </>
-              )}
-
-              {/* Recognition Award */}
-              <label className="field field-wide">
-                <span>Recognition Award</span>
-                <select
-                  value={award}
-                  onChange={(e) => setAward(e.target.value as "none" | "employee_of_the_month" | "employee_of_the_year")}
-                >
-                  <option value="none">None</option>
-                  <option value="employee_of_the_month">Employee of the Month</option>
-                  <option value="employee_of_the_year">Employee of the Year</option>
-                </select>
-              </label>
-
-              <div className="form-actions" style={{ marginTop: 4 }}>
-                <button
-                  className="button button-primary"
-                  type="submit"
-                  disabled={drawerBusy || reviewBusy || !adminScore || !adminAdvice}
-                >
-                  {reviewBusy ? "Saving…" : "Save Review"}
-                  <Save size={15} />
-                </button>
-                <button
-                  className="button button-outline"
-                  type="button"
-                  onClick={() => setReviewing(null)}
-                  disabled={drawerBusy || reviewBusy}
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
       )}
     </div>
   );

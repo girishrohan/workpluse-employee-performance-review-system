@@ -19,19 +19,21 @@ export function AttendanceWorkspace({
   employeeCode: string | null;
 }) {
   const isAdmin = role === "admin" || role === "super_admin";
+  const isHR = role === "hr";
   const isManagerOrHR = role === "manager" || role === "hr";
   const canViewTeam = canViewOrgAttendance(role);
-  const [tab, setTab] = useState<Tab>(isAdmin || isManagerOrHR ? "team" : "my");
+  const [tab, setTab] = useState<Tab>(isAdmin ? "team" : isManagerOrHR ? "team" : "my");
 
   const tabs: Array<{ id: Tab; label: string; icon: typeof CalendarDays; show: boolean; badge?: number }> = [
     { id: "my", label: "My Attendance", icon: CalendarCheck2, show: !isAdmin },
     { id: "leave", label: "Leave Requests", icon: CalendarDays, show: !isAdmin },
     { id: "team", label: "Team Attendance", icon: Users, show: (isAdmin || isManagerOrHR) && canViewTeam },
+    { id: "pending-leaves", label: "Pending Leave Requests", icon: CalendarDays, show: isAdmin || isHR },
   ];
 
   return (
     <div className="attendance-workspace">
-      {tab === "team" ? (
+      {tab === "team" || tab === "pending-leaves" ? (
         <AdminAttendanceTracker role={role} employeeName={employeeName} employeeCode={employeeCode} />
       ) : (
         <PersonalAttendance employeeName={employeeName} employeeCode={employeeCode} />
