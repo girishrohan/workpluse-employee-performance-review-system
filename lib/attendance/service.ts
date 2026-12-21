@@ -37,6 +37,9 @@ function resolveAttendanceTimeZone(): string {
 
 export const ATTENDANCE_TIMEZONE = resolveAttendanceTimeZone();
 export const LATE_AFTER = process.env.ATTENDANCE_LATE_AFTER?.trim() || '09:15';
+export const SHIFT_START = process.env.ATTENDANCE_SHIFT_START?.trim() || '09:00';
+export const SHIFT_END = process.env.ATTENDANCE_SHIFT_END?.trim() || '17:00';
+export const SHIFT_GRACE_MINUTES = Number(process.env.ATTENDANCE_SHIFT_GRACE_MINUTES?.trim() || 15);
 
 const MAX_LEAVE_DAYS = 45;
 
@@ -134,6 +137,31 @@ function cutoffMinutes(): number {
   return Number(match[1]) * 60 + Number(match[2]);
 }
 
+function shiftStartMinutes(): number {
+  const match = /^(\d{2}):(\d{2})$/.exec(SHIFT_START);
+  if (!match) return 9 * 60;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function shiftEndMinutes(): number {
+  const match = /^(\d{2}):(\d{2})$/.exec(SHIFT_END);
+  if (!match) return 17 * 60;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function timeToMinutes(time: string | null): number | null {
+  if (!time) return null;
+  const match = /^(\d{1,2}):(\d{2})/.exec(time);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function formatMinutes(totalMinutes: number): string {
+  const h = Math.floor(totalMinutes / 60);
+  const m = Math.round(totalMinutes % 60);
+  return `${h}h ${m}m`;
+}
+
 function asText(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   const text = String(value).trim();
@@ -223,6 +251,9 @@ type AttendanceRow = {
   work_date: string;
   check_in_at: string;
   check_in_time: string;
+  check_out_at: string | null;
+  check_out_time: string | null;
+  working_hours: number | null;
   status: string;
   verification_method: string | null;
   face_confidence: number | null;
@@ -250,6 +281,15 @@ type LeaveRow = {
 };
 
 function mapAttendance(row: AttendanceRow): AttendanceRecord {
+  const checkInMinutes = timeToMinutes(row.check_in_time);
+  const checkOutMinutes = timeToMinutes(row.check_out_time);
+  let workingHours: number | null = null;
+  if (checkInMinutes != null && checkOutMinutes != null && checkOutMinutes >= checkInMinutes) {
+    workingHours = Math.round(((checkOutMinutes - checkInMinutes) / 60) * 100) / 100;
+  } else if (row.working_hours != null) {
+    workingHours = Number(row.working_hours);
+  }
+
   return {
     id: row.attendance_id,
     employeeId: normalizeId(row.employee_id),
@@ -259,6 +299,9 @@ function mapAttendance(row: AttendanceRow): AttendanceRecord {
     workDate: row.work_date,
     checkInAt: row.check_in_at,
     checkInTime: row.check_in_time,
+    checkOutAt: asText(row.check_out_at),
+    checkOutTime: asText(row.check_out_time),
+    workingHours,
     status: row.status as AttendanceStatus,
     verificationMethod: row.verification_method ?? 'face-cam',
     faceConfidence: row.face_confidence === null ? null : Number(row.face_confidence),
@@ -365,7 +408,8 @@ export async function checkIn(
     );
   }
 
-  const status = now.minutes > cutoffMinutes() ? 'Late' : 'Present';
+  const status = now.minutes > shiftStartMinutes() + SHIFT_GRACE_MINUTES ? 'Late' : 'Present';
+  const minutesLate = status === 'Late' ? now.minutes - (shiftStartMinutes() + SHIFT_GRACE_MINUTES) : 0;
   const confidence =
     typeof input.confidence === 'number' && Number.isFinite(input.confidence)
       ? Math.min(1, Math.max(0, input.confidence))
@@ -396,6 +440,79 @@ export async function checkIn(
   );
   if (!record) {
     throw new AttendanceError('Check-in could not be saved. Please try again.', 500, 'SAVE_FAILED');
+  }
+
+  return { alreadyMarked: false, record: mapAttendance(record) };
+}
+
+export interface CheckOutResult {
+  alreadyMarked: boolean;
+  record: AttendanceRecord;
+}
+
+export async function checkOut(
+  session: VerifiedSession,
+  input: { faceVerified: boolean; confidence?: number }
+): Promise<CheckOutResult> {
+  if (!input.faceVerified) {
+    throw new AttendanceError(
+      'Face verification is required before checking out.',
+      400,
+      'FACE_NOT_VERIFIED'
+    );
+  }
+
+  const db = await attendanceDb();
+  const identity = await resolveIdentity(session);
+  const now = officeNow();
+
+  const existing = await db.get<AttendanceRow>(
+    'SELECT * FROM attendance WHERE user_id = ? AND work_date = ?',
+    identity.userId,
+    now.date
+  );
+  if (!existing) {
+    throw new AttendanceError(
+      'No check-in found for today. Please check in first.',
+      404,
+      'NO_CHECK_IN'
+    );
+  }
+
+  if (existing.check_out_at) {
+    return { alreadyMarked: true, record: mapAttendance(existing) };
+  }
+
+  const confidence =
+    typeof input.confidence === 'number' && Number.isFinite(input.confidence)
+      ? Math.min(1, Math.max(0, input.confidence))
+      : null;
+
+  const checkInMinutes = timeToMinutes(existing.check_in_time);
+  let workingHours: number | null = null;
+  if (checkInMinutes != null) {
+    workingHours = Math.round(((now.minutes - checkInMinutes) / 60) * 100) / 100;
+  }
+
+  await db.run(
+    `UPDATE attendance
+       SET check_out_at = ?, check_out_time = ?, working_hours = ?, updated_at = ?
+     WHERE user_id = ? AND work_date = ?`,
+    `${now.date}T${now.time}:00`,
+    now.time,
+    workingHours,
+    new Date().toISOString(),
+    identity.userId,
+    now.date
+  );
+
+  const record = await db.get<AttendanceRow>(
+    'SELECT * FROM attendance WHERE user_id = ? AND work_date = ?',
+    identity.userId,
+    now.date
+  );
+  if (!record) {
+    throw new AttendanceError('Check-out could not be saved. Please try again.', 500, 'SAVE_FAILED');
   }
 
   return { alreadyMarked: false, record: mapAttendance(record) };

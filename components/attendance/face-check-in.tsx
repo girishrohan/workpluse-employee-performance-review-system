@@ -5,6 +5,7 @@ import {
   Camera,
   CameraOff,
   Check,
+  Clock,
   Loader2,
   RefreshCw,
   ScanFace,
@@ -21,20 +22,64 @@ const WASM_PATH = "/mediapipe/wasm";
 const MODEL_PATH = "/models/blaze_face_short_range.tflite";
 const HOLD_MS = 2400;
 
+const DEFAULT_SHIFT_START = "09:00";
+const DEFAULT_SHIFT_END = "17:00";
+
+function formatTime12(date: Date): string {
+  return date.toLocaleTimeString("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  });
+}
+
+function formatShiftLabel(start: string, end: string): string {
+  const to12 = (t: string) => {
+    const [h, m] = t.split(":").map(Number);
+    const date = new Date();
+    date.setHours(h, m, 0, 0);
+    return date.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
+  };
+  return `${to12(start)} – ${to12(end)}`;
+}
+
+function minutesLate(checkInTime: string, shiftStart: string, graceMinutes: number): number {
+  const [ciH, ciM] = checkInTime.split(":").map(Number);
+  const [ssH, ssM] = shiftStart.split(":").map(Number);
+  const checkInMinutes = ciH * 60 + ciM;
+  const shiftStartMinutes = ssH * 60 + ssM;
+  const lateMinutes = checkInMinutes - (shiftStartMinutes + graceMinutes);
+  return lateMinutes > 0 ? lateMinutes : 0;
+}
+
+function formatDuration(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = Math.round(minutes % 60);
+  return `${h}h ${m}m`;
+}
+
 export function FaceCheckIn({
   todayRecord,
-  lateAfter,
+  shiftStart = DEFAULT_SHIFT_START,
+  shiftEnd = DEFAULT_SHIFT_END,
+  graceMinutes = 15,
   onCheckedIn,
+  onCheckedOut,
 }: {
   todayRecord: AttendanceRecord | null;
-  lateAfter: string;
+  shiftStart?: string;
+  shiftEnd?: string;
+  graceMinutes?: number;
   onCheckedIn: (record: AttendanceRecord) => void;
+  onCheckedOut: (record: AttendanceRecord) => void;
 }) {
   const [phase, setPhase] = useState<Phase>(todayRecord ? "verified" : "idle");
   const [progress, setProgress] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedRecord, setSavedRecord] = useState<AttendanceRecord | null>(todayRecord);
+  const [clock, setClock] = useState<string>("");
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -45,6 +90,17 @@ export function FaceCheckIn({
   const progressRef = useRef(0);
   const mountedRef = useRef(true);
   const startTokenRef = useRef(0);
+
+  const isCheckedIn = !!savedRecord && !savedRecord.checkOutAt;
+  const isCheckedOut = !!savedRecord && !!savedRecord.checkOutAt;
+  const showVerified = phase === "verified" && savedRecord;
+
+  // Live clock
+  useEffect(() => {
+    const timer = setInterval(() => setClock(formatTime12(new Date())), 1000);
+    setClock(formatTime12(new Date()));
+    return () => clearInterval(timer);
+  }, []);
 
   const stopCamera = useCallback(() => {
     scanningRef.current = false;
@@ -72,21 +128,22 @@ export function FaceCheckIn({
     };
   }, [stopCamera]);
 
-  const submitCheckIn = useCallback(
-    async (confidence: number) => {
+  const submitSession = useCallback(
+    async (confidence: number, isCheckOut: boolean) => {
       if (!mountedRef.current) return;
       setPhase("saving");
-      setMessage("Face verified — checking you in…");
+      setMessage(isCheckOut ? "Face verified — checking you out…" : "Face verified — checking you in…");
 
       try {
-        const response = await fetch("/api/attendance/check-in", {
+        const endpoint = isCheckOut ? "/api/attendance/check-out" : "/api/attendance/check-in";
+        const response = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ faceVerified: true, confidence }),
         });
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) {
-          throw new Error(payload.error || "We couldn't save your check-in.");
+          throw new Error(payload.error || `We couldn't save your ${isCheckOut ? "check-out" : "check-in"}.`);
         }
 
         const record = payload.record as AttendanceRecord;
@@ -95,21 +152,27 @@ export function FaceCheckIn({
         setPhase("verified");
         setMessage(
           payload.alreadyMarked
-            ? `You already checked in at ${record.checkInTime}.`
-            : `Checked in at ${record.checkInTime} · ${record.status}`
+            ? `You already ${isCheckOut ? "checked out" : "checked in"} at ${record.checkOutTime ?? record.checkInTime}.`
+            : isCheckOut
+              ? `Checked out at ${record.checkOutTime}. Working hours: ${record.workingHours ?? 0}h.`
+              : `Checked in at ${record.checkInTime} · ${record.status}`,
         );
-        onCheckedIn(record);
+        if (isCheckOut) {
+          onCheckedOut(record);
+        } else {
+          onCheckedIn(record);
+        }
       } catch (submitError) {
         if (!mountedRef.current) return;
         setPhase("error");
         setError(
           submitError instanceof Error
             ? submitError.message
-            : "We couldn't save your check-in. Please try again."
+            : `We couldn't save your ${isCheckOut ? "check-out" : "check-in"}. Please try again.`,
         );
       }
     },
-    [onCheckedIn]
+    [onCheckedIn, onCheckedOut],
   );
 
   const startScanLoop = useCallback(() => {
@@ -148,7 +211,7 @@ export function FaceCheckIn({
               const confidence = faces[0]?.categories?.[0]?.score ?? 0.9;
               scanningRef.current = false;
               stopCamera();
-              void submitCheckIn(confidence);
+              void submitSession(confidence, isCheckedOut);
               return;
             }
           } else {
@@ -167,7 +230,7 @@ export function FaceCheckIn({
     };
 
     rafRef.current = requestAnimationFrame(tick);
-  }, [stopCamera, submitCheckIn]);
+  }, [stopCamera, submitSession, isCheckedOut]);
 
   const startCamera = useCallback(async () => {
     const token = startTokenRef.current + 1;
@@ -189,9 +252,7 @@ export function FaceCheckIn({
       startTokenRef.current += 1;
       stopCamera();
       setPhase("error");
-      setError(
-        "The camera is taking longer than expected. Check your browser permissions and try again."
-      );
+      setError("The camera is taking longer than expected. Check your browser permissions and try again.");
     }, 20000);
 
     try {
@@ -249,13 +310,13 @@ export function FaceCheckIn({
         setError(
           cameraError instanceof Error
             ? cameraError.message
-            : "The camera could not start. Check permissions and try again."
+            : "The camera could not start. Check permissions and try again.",
         );
       }
     } finally {
       window.clearTimeout(watchdog);
     }
-  }, [startScanLoop, stopCamera]);
+  }, [startScanLoop, stopCamera, isCheckedOut]);
 
   const restart = () => {
     startTokenRef.current += 1;
@@ -271,21 +332,39 @@ export function FaceCheckIn({
   };
 
   const isBusy = phase === "starting" || phase === "saving";
-  const showVerified = phase === "verified" && savedRecord;
+  const lateMinutes = savedRecord?.checkInTime ? minutesLate(savedRecord.checkInTime, shiftStart, graceMinutes) : 0;
+  const elapsedMinutes = savedRecord?.checkInAt && savedRecord?.checkOutAt
+    ? (new Date(savedRecord.checkOutAt).getTime() - new Date(savedRecord.checkInAt).getTime()) / 60000
+    : savedRecord?.checkInAt
+      ? (new Date().getTime() - new Date(savedRecord.checkInAt).getTime()) / 60000
+      : 0;
+  const shiftLabel = formatShiftLabel(shiftStart, shiftEnd);
 
   return (
-    <section className="panel checkin-card" aria-labelledby="checkin-title">
-      <div className="checkin-card-head">
+    <section className="panel face-session-card" aria-labelledby="face-session-title">
+      <div className="face-session-head">
         <div>
-          <p className="eyebrow">FACE-CAM CHECK-IN</p>
-          <h2 id="checkin-title">
-            {showVerified ? "You're checked in." : "Look at the camera to check in."}
+          <p className="eyebrow">FACE-CAM {isCheckedOut ? "CHECK-OUT" : isCheckedIn ? "ACTIVE SESSION" : "CHECK-IN"}</p>
+          <h2 id="face-session-title">
+            {isCheckedOut ? "You're checked out." : isCheckedIn ? "Session active" : "Look at the camera"}
           </h2>
           <p>
-            {showVerified
-              ? "Your attendance is verified and saved for today."
-              : `A face is detected on your device only. Check-ins after ${lateAfter} are marked late.`}
+            {isCheckedOut
+              ? `Session complete. Working hours: ${formatDuration(Math.max(0, elapsedMinutes))}.`
+              : isCheckedIn
+                ? `Checked in at ${savedRecord.checkInTime}. ${formatDuration(Math.max(0, elapsedMinutes))} elapsed.`
+                : `A face is detected on your device only. Shift: ${shiftLabel}. Check-ins after ${shiftStart} (+${graceMinutes}m grace) are marked late.`}
           </p>
+        </div>
+        <div className="face-session-meta">
+          <span className="meta-item">
+            <Clock size={14} aria-hidden="true" />
+            {clock}
+          </span>
+          <span className="meta-item">
+            <ShieldCheck size={14} aria-hidden="true" />
+            {shiftLabel}
+          </span>
         </div>
       </div>
 
@@ -299,6 +378,7 @@ export function FaceCheckIn({
             muted
             autoPlay
             aria-label="Camera preview for face verification"
+            style={{ transform: "scaleX(-1)" }}
           />
 
           {!showVerified && phase !== "scanning" && phase !== "starting" && (
@@ -334,13 +414,13 @@ export function FaceCheckIn({
                   <path className="face-tick-mark" d="M15 27.5 22.5 35 38 18" />
                 </svg>
               </span>
-              <strong>{savedRecord.status}</strong>
-              <span>Checked in at {savedRecord.checkInTime}</span>
+              <strong>{isCheckedOut ? "Checked out" : savedRecord.status}</strong>
+              <span>{isCheckedOut ? `at ${savedRecord.checkOutTime}` : `at ${savedRecord.checkInTime}`}</span>
             </div>
           )}
         </div>
 
-        {/* Status ring centered around the circle */}
+        {/* Animated status ring */}
         <svg className="face-ring" viewBox="0 0 100 100" aria-hidden="true">
           <circle className="face-ring-track" cx="50" cy="50" r={46} />
           <circle
@@ -353,27 +433,42 @@ export function FaceCheckIn({
         </svg>
       </div>
 
+      {/* Late indicator (check-in only) */}
+      {isCheckedIn && lateMinutes > 0 && (
+        <div className="late-indicator">
+          <TriangleAlert size={14} aria-hidden="true" />
+          <span>Marked late by {lateMinutes} minute{lateMinutes === 1 ? "" : "s"}</span>
+        </div>
+      )}
+
       {/* Clear helper text below */}
-      <div className="checkin-progress" aria-live="polite">
+      <div className="face-session-progress" aria-live="polite">
         {error ? (
-          <p className="checkin-message checkin-message-error">
+          <p className="face-message face-message-error">
             <TriangleAlert size={15} aria-hidden="true" />
             <span>{error}</span>
           </p>
         ) : (
-          <p className="checkin-message">
+          <p className="face-message">
             {showVerified ? <Sparkles size={15} aria-hidden="true" /> : <ScanFace size={15} aria-hidden="true" />}
-            <span>{message ?? (showVerified ? "Have a productive day." : "Your camera stays on this device.")}</span>
+            <span>
+              {message ??
+                (showVerified
+                  ? isCheckedOut
+                    ? "Have a great rest of your day."
+                    : "Have a productive day."
+                  : "Your camera stays on this device.")}
+            </span>
           </p>
         )}
       </div>
 
-      {/* Properly aligned action buttons */}
-      <div className="checkin-actions">
+      {/* Action buttons */}
+      <div className="face-session-actions">
         {showVerified ? (
-          <span className="checkin-done-note">
+          <span className="face-done-note">
             <Check size={16} aria-hidden="true" />
-            Attendance recorded for {savedRecord.employeeName}
+            {isCheckedOut ? `Checked out at ${savedRecord.checkOutTime}` : `Checked in at ${savedRecord.checkInTime}`}
           </span>
         ) : phase === "error" ? (
           <button className="button button-primary" type="button" onClick={restart}>
@@ -383,7 +478,7 @@ export function FaceCheckIn({
         ) : phase === "saving" || phase === "starting" ? (
           <button className="button button-primary" type="button" disabled>
             <Loader2 size={16} className="spin" aria-hidden="true" />
-            {phase === "saving" ? "Saving check-in…" : "Preparing camera…"}
+            {phase === "saving" ? (isCheckedOut ? "Saving check-out…" : "Saving check-in…") : "Preparing camera…"}
           </button>
         ) : phase === "scanning" ? (
           <button
@@ -398,10 +493,15 @@ export function FaceCheckIn({
             <CameraOff size={16} aria-hidden="true" />
             Cancel scan
           </button>
+        ) : isCheckedOut ? (
+          <button className="button button-outline" type="button" onClick={restart}>
+            <RefreshCw size={16} aria-hidden="true" />
+            New session
+          </button>
         ) : (
           <button className="button button-primary" type="button" onClick={startCamera}>
             <Camera size={16} aria-hidden="true" />
-            Sign In to Work
+            {isCheckedIn ? "Check Out (Leave Work)" : "Capture &amp; Check In"}
           </button>
         )}
       </div>

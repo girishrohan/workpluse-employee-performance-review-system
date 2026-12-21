@@ -780,16 +780,17 @@ th, td { white-space: normal; }
 .attendance-top { display: grid; grid-template-columns: minmax(0, 1.02fr) minmax(0, .98fr); gap: 16px; align-items: start; }
 .attendance-side { display: flex; min-width: 0; flex-direction: column; gap: 16px; }
 
-/* Face check-in ---------------------------------------------------------- */
-.checkin-card { display: flex; flex-direction: column; gap: 16px; padding: 20px; }
-.checkin-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.checkin-card-head h2 { margin: 6px 0 5px; color: var(--navy); font-family: var(--font-manrope), sans-serif; font-size: 17px; font-weight: 750; letter-spacing: -.4px; }
-.checkin-card-head p:last-child { max-width: 360px; margin: 0; color: #7d8d99; font-size: 11px; line-height: 1.55; }
-.checkin-badge { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 999px; background: var(--teal-pale); color: var(--teal-dark); font-size: 9px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; }
-.checkin-badge-done { background: #e7f8f0; color: #127a5c; }
+/* Face session (check-in / check-out) --------------------------------------- */
+.face-session-card { display: flex; flex-direction: column; gap: 16px; padding: 20px; }
+.face-session-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.face-session-head h2 { margin: 6px 0 5px; color: var(--navy); font-family: var(--font-manrope), sans-serif; font-size: 17px; font-weight: 750; letter-spacing: -.4px; }
+.face-session-head p:last-child { max-width: 360px; margin: 0; color: #7d8d99; font-size: 11px; line-height: 1.55; }
+.face-session-meta { display: flex; gap: 16px; margin-top: 4px; }
+.meta-item { display: flex; align-items: center; gap: 6px; color: #6b7280; font-size: 11px; font-weight: 600; }
+.meta-item svg { flex-shrink: 0; color: var(--teal-dark); }
 
 /* Strictly centered circular camera frame */
-.face-wrap { display: grid; place-items: center; margin: 8px 0 0; position: relative; width: min(100%, 280px); }
+.face-wrap { display: grid; place-items: center; margin: 10px 0 0; position: relative; width: min(100%, 300px); }
 .face-frame {
   width: 100%;
   aspect-ratio: 1;
@@ -805,10 +806,9 @@ th, td { white-space: normal; }
   height: 100%;
   object-fit: cover;
   opacity: 0;
-  transform: scaleX(-1);
   transition: opacity .25s ease;
 }
-.face-frame-live .face-video, .face-frame-done .face-video { opacity: 1; }
+.face-video[style*="scaleX"] { opacity: 1; }
 .face-placeholder { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 9px; color: rgba(255,255,255,.62); font-size: 10px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; }
 .face-placeholder-icon { display: grid; width: 64px; height: 64px; place-items: center; border: 1px solid rgba(255,255,255,.16); border-radius: 50%; background: rgba(255,255,255,.06); color: #9fd8d0; }
 .face-guide { position: absolute; z-index: 2; inset: 16%; border: 2px dashed rgba(129,224,206,.55); border-radius: 50%; animation: face-pulse 2.2s ease-in-out infinite; }
@@ -831,15 +831,30 @@ th, td { white-space: normal; }
 @keyframes tick-circle { to { stroke-dashoffset: 0; } }
 @keyframes tick-mark { to { stroke-dashoffset: 0; } }
 
-.checkin-progress { display: flex; flex-direction: column; gap: 9px; }
-.checkin-message { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: #6f8090; font-size: 11px; line-height: 1.5; }
-.checkin-message svg { flex: 0 0 auto; margin-top: 1px; color: var(--teal-dark); }
-.checkin-message-error { color: #a84455; }
-.checkin-message-error svg { color: var(--rose); }
-.checkin-meter { height: 5px; overflow: hidden; border-radius: 999px; background: #eef2f4; }
-.checkin-meter span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #6fd6bf, #2aab8d); transition: width .12s linear; }
-.checkin-actions { display: flex; justify-content: center; }
-.checkin-done-note { display: inline-flex; align-items: center; gap: 7px; color: #17806a; font-size: 10px; font-weight: 700; }
+.late-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border: 1px solid #fdecea;
+  border-radius: 8px;
+  background: #fff8f7;
+  color: #b3402e;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .4px;
+  text-transform: uppercase;
+}
+
+.face-session-progress { display: flex; flex-direction: column; gap: 9px; }
+.face-message { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: #6f8090; font-size: 11px; line-height: 1.5; }
+.face-message svg { flex: 0 0 auto; margin-top: 1px; color: var(--teal-dark); }
+.face-message-error { color: #a84455; }
+.face-message-error svg { color: var(--rose); }
+
+.face-session-actions { display: flex; gap: 10px; justify-content: center; }
+.face-done-note { display: inline-flex; align-items: center; gap: 7px; color: #17806a; font-size: 10px; font-weight: 700; }
 
 /* Today + balances ------------------------------------------------------- */
 .today-card .panel-toolbar, .balances-card .panel-toolbar { padding-bottom: 12px; }
@@ -977,7 +992,7 @@ th, td { white-space: normal; }
 
 @media (max-width: 620px) {
   .attendance-side { grid-template-columns: minmax(0, 1fr); }
-  .checkin-card { padding: 16px; }
+  .face-session-card { padding: 16px; }
   .face-frame { width: min(100%, 240px); }
   .calendar-grid { gap: 4px; padding: 2px 12px 10px; }
   .calendar-cell { min-height: 60px; padding: 6px 5px; border-radius: 7px; }

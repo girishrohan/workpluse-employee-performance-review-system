@@ -90,10 +90,12 @@ export function PersonalAttendance({
   const firstName = employeeName.split(" ")[0] || "there";
   const rate = summary.rate;
 
-  const handleCheckedIn = (record: AttendanceRecord) => {
+  const handleSession = (record: AttendanceRecord) => {
     setNotice({
       tone: "success",
-      text: `Checked in at ${record.checkInTime} · ${record.status}. Your calendar is up to date.`,
+      text: record.checkOutAt
+        ? `Checked out at ${record.checkOutTime}. Working hours: ${record.workingHours ?? 0}h.`
+        : `Checked in at ${record.checkInTime} · ${record.status}. Your calendar is up to date.`,
     });
     void mutate();
   };
@@ -242,8 +244,11 @@ export function PersonalAttendance({
             <div className="employee-signin">
               <FaceCheckIn
                 todayRecord={todayRecord}
-                lateAfter={data?.lateAfter ?? "09:15"}
-                onCheckedIn={handleCheckedIn}
+                shiftStart="09:00"
+                shiftEnd="17:00"
+                graceMinutes={15}
+                onCheckedIn={handleSession}
+                onCheckedOut={handleSession}
               />
             </div>
 
