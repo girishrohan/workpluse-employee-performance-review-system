@@ -20,15 +20,22 @@ export function AttendanceWorkspace({
 }) {
   const isAdmin = role === "admin" || role === "super_admin";
   const isHR = role === "hr";
-  const isManagerOrHR = role === "manager" || role === "hr";
+  const isManager = role === "manager";
   const canViewTeam = canViewOrgAttendance(role);
-  const [tab, setTab] = useState<Tab>(isAdmin ? "team" : isManagerOrHR ? "team" : "my");
+
+  const showMyTab = !isAdmin; // Employee, HR, Manager all get personal attendance
+  const showTeamTab = (isManager || isAdmin) && canViewTeam; // Manager + Admin get team tab
+  const showPendingLeaves = isAdmin || isHR; // Admin + HR get pending leave requests
+
+  const [tab, setTab] = useState<Tab>(
+    isAdmin ? "team" : isManager ? "my" : "my"
+  );
 
   const tabs: Array<{ id: Tab; label: string; icon: typeof CalendarDays; show: boolean; badge?: number }> = [
-    { id: "my", label: "My Attendance", icon: CalendarCheck2, show: !isAdmin },
-    { id: "leave", label: "Leave Requests", icon: CalendarDays, show: !isAdmin },
-    { id: "team", label: "Team Attendance", icon: Users, show: (isAdmin || isManagerOrHR) && canViewTeam },
-    { id: "pending-leaves", label: "Pending Leave Requests", icon: CalendarDays, show: isAdmin || isHR },
+    { id: "my", label: "My Attendance", icon: CalendarCheck2, show: showMyTab },
+    { id: "leave", label: "Leave Requests", icon: CalendarDays, show: showMyTab },
+    { id: "team", label: "Team Attendance", icon: Users, show: showTeamTab },
+    { id: "pending-leaves", label: "Pending Leave Requests", icon: CalendarDays, show: showPendingLeaves },
   ];
 
   return (

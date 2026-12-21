@@ -504,7 +504,28 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
     console.error('[Database] Review governance schema migration failed:', reviewMigErr);
   }
 
+  // 11. Seed default review scores (idempotent: only sets where admin_score IS NULL).
+  try {
+    await seedDefaultReviewScores(db);
+  } catch (seedMigErr) {
+    console.error('[Database] Default review score seeding failed:', seedMigErr);
+  }
+
   await migrateEmployeeRoster(db);
+}
+
+/**
+ * Seed default review scores (65-95) for every participant who doesn't
+ * already have an admin_score. Idempotent: only sets where admin_score IS NULL,
+ * so scores saved by an Admin are never overwritten.
+ */
+async function seedDefaultReviewScores(db: Database): Promise<void> {
+  await db.run(
+    `UPDATE review_participants 
+     SET admin_score = (ABS(RANDOM()) % 31 + 65),
+         updated_at = CURRENT_TIMESTAMP
+     WHERE admin_score IS NULL`
+  );
 }
 
 const EMPLOYEE_ROSTER_TARGET = 300;
