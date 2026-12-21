@@ -788,8 +788,26 @@ th, td { white-space: normal; }
 .checkin-badge { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 999px; background: var(--teal-pale); color: var(--teal-dark); font-size: 9px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; }
 .checkin-badge-done { background: #e7f8f0; color: #127a5c; }
 
-.face-frame { position: relative; display: grid; width: min(100%, 300px); aspect-ratio: 1; place-items: center; margin: 4px auto; border: 1px solid #d7e5e8; border-radius: 50%; background: radial-gradient(circle at 50% 40%, #1d3c55 0%, #102a43 72%); box-shadow: inset 0 0 0 10px rgba(255,255,255,.04), 0 14px 34px rgba(16,42,67,.16); }
-.face-video { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; opacity: 0; transform: scaleX(-1); transition: opacity .25s ease; }
+/* Strictly centered circular camera frame */
+.face-wrap { display: grid; place-items: center; margin: 8px 0 0; position: relative; width: min(100%, 280px); }
+.face-frame {
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  position: relative;
+  margin: 0 auto;
+}
+.face-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transform: scaleX(-1);
+  transition: opacity .25s ease;
+}
 .face-frame-live .face-video, .face-frame-done .face-video { opacity: 1; }
 .face-placeholder { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 9px; color: rgba(255,255,255,.62); font-size: 10px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase; }
 .face-placeholder-icon { display: grid; width: 64px; height: 64px; place-items: center; border: 1px solid rgba(255,255,255,.16); border-radius: 50%; background: rgba(255,255,255,.06); color: #9fd8d0; }
@@ -798,7 +816,7 @@ th, td { white-space: normal; }
 .face-scanline { position: absolute; z-index: 3; top: 8%; left: 12%; width: 76%; height: 2px; border-radius: 2px; background: linear-gradient(90deg, transparent, #77e0cb, transparent); box-shadow: 0 0 14px rgba(119,224,203,.7); animation: face-scan 2.4s ease-in-out infinite; }
 @keyframes face-scan { 0%, 100% { top: 12%; opacity: .35; } 50% { top: 86%; opacity: 1; } }
 
-.face-ring { position: absolute; inset: -9px; width: calc(100% + 18px); height: calc(100% + 18px); pointer-events: none; transform: rotate(-90deg); overflow: visible; }
+.face-ring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; transform: rotate(-90deg); overflow: visible; }
 .face-ring-track { fill: none; stroke: rgba(22,42,58,.12); stroke-width: 2.4; }
 .face-ring-progress { fill: none; stroke: #46c9aa; stroke-width: 2.4; stroke-linecap: round; transition: stroke-dashoffset .08s linear; filter: drop-shadow(0 0 4px rgba(70,201,170,.45)); }
 .face-ring-progress.is-complete { stroke: #35c08c; }

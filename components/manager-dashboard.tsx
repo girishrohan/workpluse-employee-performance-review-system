@@ -2,17 +2,8 @@
 
 import Link from "next/link";
 import useSWR from "swr";
-import {
-  Activity,
-  ArrowRight,
-  Building2,
-  CalendarDays,
-  ClipboardCheck,
-  Clock3,
-  RefreshCw,
-  Users,
-} from "lucide-react";
-import type { ManagerDashboardPayload, ManagerRoleCounts } from "@/lib/manager/types";
+import { ArrowRight, Building2, CalendarDays, ClipboardCheck, Clock3, RefreshCw, Users } from "lucide-react";
+import type { ManagerDashboardPayload } from "@/lib/manager/types";
 
 async function loadSummary(): Promise<ManagerDashboardPayload> {
   const response = await fetch("/api/manager/summary", { cache: "no-store" });
@@ -21,23 +12,6 @@ async function loadSummary(): Promise<ManagerDashboardPayload> {
     throw new Error(payload.error || "We couldn't load your department overview.");
   }
   return payload as ManagerDashboardPayload;
-}
-
-const DATE_FORMATTER = new Intl.DateTimeFormat("en", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-  timeZone: "UTC",
-});
-
-function formatDate(value: string | null | undefined): string {
-  if (!value) return "—";
-  const raw = String(value).trim();
-  if (!raw) return "—";
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(raw)
-    ? new Date(`${raw}T12:00:00Z`)
-    : new Date(raw);
-  return Number.isNaN(date.getTime()) ? "—" : DATE_FORMATTER.format(date);
 }
 
 function initials(name: string): string {
@@ -60,40 +34,6 @@ function statusTone(status: string): string {
   if (status === "Late" || status === "On leave") return "status-pending";
   if (status === "On Leave") return "status-leave";
   return "status-muted";
-}
-
-const ROLE_ORDER: Array<{ key: keyof ManagerRoleCounts; label: string }> = [
-  { key: "manager", label: "Managers" },
-  { key: "employee", label: "Employees" },
-  { key: "hr", label: "HR partners" },
-  { key: "admin", label: "Administrators" },
-];
-
-function ManagerMetric({
-  label,
-  value,
-  foot,
-  icon,
-  accent,
-}: {
-  label: string;
-  value: string;
-  foot: string;
-  icon: React.ReactNode;
-  accent: string;
-}) {
-  return (
-    <article className={`metric-card metric-${accent}`}>
-      <div className="metric-top">
-        <span>{label}</span>
-        <span className="metric-icon">{icon}</span>
-      </div>
-      <div className="metric-value-row">
-        <strong>{value}</strong>
-      </div>
-      <p>{foot}</p>
-    </article>
-  );
 }
 
 export function ManagerDashboard() {
@@ -125,14 +65,9 @@ export function ManagerDashboard() {
   const headcount = data.headcount;
   const performance = data.performance;
   const attendance = data.attendance;
-  const leave = data.leave;
 
-  const cycleTotal = performance.activeCycle
-    ? headcount.active
-    : 0;
-  const reviewedForCycle = performance.activeCycle
-    ? Math.max(0, cycleTotal - performance.pendingReviews)
-    : 0;
+  const cycleTotal = performance.activeCycle ? headcount.active : 0;
+  const reviewedForCycle = performance.activeCycle ? Math.max(0, cycleTotal - performance.pendingReviews) : 0;
   const cyclePercent = cycleTotal ? Math.round((reviewedForCycle / cycleTotal) * 100) : 0;
 
   return (
@@ -175,132 +110,85 @@ export function ManagerDashboard() {
         </section>
       ) : (
         <>
+          {/* Top strip: 4 minimal cards */}
           <section className="metric-grid" aria-label="Department metrics">
-            <ManagerMetric
-              label="Department headcount"
-              value={String(headcount.total)}
-              foot={`${headcount.active} active · ${headcount.onLeave} on leave · ${headcount.inactive} inactive`}
-              icon={<Users size={18} />}
-              accent="teal"
-            />
-            <ManagerMetric
-              label="Average performance"
-              value={performance.averageScore === null ? "—" : String(performance.averageScore)}
-              foot={
-                performance.averageScore === null
-                  ? "No reviews recorded for this department"
-                  : `${performance.reviewCount} reviews · ${performance.reviewedEmployees} people reviewed`
-              }
-              icon={<Activity size={18} />}
-              accent="navy"
-            />
-            <ManagerMetric
-              label="Attendance today"
-              value={`${attendance.rate}%`}
-              foot={`${attendance.present + attendance.late} of ${attendance.total} checked in · ${attendance.absent} not marked`}
-              icon={<Clock3 size={18} />}
-              accent="amber"
-            />
-            <ManagerMetric
-              label="Reviews to complete"
-              value={String(performance.pendingReviews)}
-              foot={
-                performance.activeCycle
-                  ? `${performance.activeCycle.name} · ${reviewedForCycle}/${cycleTotal} complete`
-                  : "No active review cycle"
-              }
-              icon={<ClipboardCheck size={18} />}
-              accent="plum"
-            />
+            <article className="metric-card metric-teal">
+              <div className="metric-top">
+                <span>Team Size</span>
+                <span className="metric-icon"><Users size={18} /></span>
+              </div>
+              <div className="metric-value-row"><strong>{headcount.active}</strong></div>
+              <p>Active team members</p>
+            </article>
+            <article className="metric-card metric-amber">
+              <div className="metric-top">
+                <span>Present Today</span>
+                <span className="metric-icon"><Clock3 size={18} /></span>
+              </div>
+              <div className="metric-value-row"><strong>{attendance.present}</strong></div>
+              <p>{attendance.late} late · {attendance.absent} not marked</p>
+            </article>
+            <article className="metric-card metric-plum">
+              <div className="metric-top">
+                <span>Pending Reviews</span>
+                <span className="metric-icon"><ClipboardCheck size={18} /></span>
+              </div>
+              <div className="metric-value-row"><strong>{performance.pendingReviews}</strong></div>
+              <p>{performance.activeCycle ? performance.activeCycle.name : "No active cycle"}</p>
+            </article>
+            <article className="metric-card metric-navy">
+              <div className="metric-top">
+                <span>Pending Leave</span>
+                <span className="metric-icon"><CalendarDays size={18} /></span>
+              </div>
+              <div className="metric-value-row"><strong>{data.leave.pending}</strong></div>
+              <p>Leave requests awaiting review</p>
+            </article>
           </section>
 
-          <div className="dashboard-grid">
+          {/* Two neat sections below */}
+          <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 16 }}>
+            {/* Team Activity / Pending Reviews */}
             <section className="panel dashboard-panel">
               <div className="panel-toolbar">
                 <div>
-                  <h2>Headcount by role</h2>
-                  <p>How your department is composed</p>
+                  <h2>Team Activity</h2>
+                  <p>{performance.activeCycle ? `Reviews for ${performance.activeCycle.name}` : "No active review cycle"}</p>
                 </div>
-                <button className="button button-outline button-sm" type="button" onClick={() => mutate()}>
-                  <RefreshCw size={14} /> Refresh
-                </button>
-              </div>
-              <div className="manager-breakdown">
-                {ROLE_ORDER.map((role) => {
-                  const count = headcount.byRole[role.key] ?? 0;
-                  const percent = headcount.total ? Math.round((count / headcount.total) * 100) : 0;
-                  return (
-                    <div className="manager-breakdown-row" key={role.key}>
-                      <span className="manager-breakdown-label">{role.label}</span>
-                      <span className="manager-breakdown-bar" aria-hidden="true">
-                        <span style={{ width: `${percent}%` }} />
-                      </span>
-                      <strong>{count}</strong>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="manager-chip-row">
-                <span className="status-pill status-active"><i />{headcount.active} active</span>
-                <span className="status-pill status-pending"><i />{headcount.onLeave} on leave</span>
-                <span className="status-pill status-muted"><i />{headcount.inactive} inactive</span>
-              </div>
-            </section>
-
-            <section className="panel dashboard-panel">
-              <div className="panel-toolbar">
-                <div>
-                  <h2>Attendance today</h2>
-                  <p>{formatDate(attendance.date)} · {data.timezone}</p>
-                </div>
-                <Link className="text-link" href="/attendance">My attendance <ArrowRight size={15} /></Link>
-              </div>
-              <div className="manager-stat-grid">
-                <div className="manager-stat"><span>Present</span><strong>{attendance.present}</strong></div>
-                <div className="manager-stat"><span>Late</span><strong>{attendance.late}</strong></div>
-                <div className="manager-stat"><span>On leave</span><strong>{attendance.onLeave}</strong></div>
-                <div className="manager-stat"><span>Not marked</span><strong>{attendance.absent}</strong></div>
-              </div>
-              <p className="manager-note">
-                {attendance.monthRecords} check-ins this month
-                <span> · </span>
-                {attendance.monthPresent + attendance.monthLate
-                  ? `${Math.round(((attendance.monthPresent + attendance.monthLate) / attendance.monthRecords) * 100)}% on time or present`
-                  : "No monthly check-ins yet"}
-              </p>
-            </section>
-
-            <section className="panel dashboard-panel">
-              <div className="panel-toolbar">
-                <div>
-                  <h2>Review progress</h2>
-                  <p>{performance.activeCycle ? performance.activeCycle.name : "No active cycle"}</p>
-                </div>
-                <span className="panel-icon"><CalendarDays size={19} /></span>
+                {performance.activeCycle && (
+                  <Link href="/reviews" className="text-link">Open Review Hub <ArrowRight size={15} /></Link>
+                )}
               </div>
               {performance.activeCycle ? (
-                <div className="manager-progress">
-                  <div className="manager-progress-head">
-                    <span>{reviewedForCycle} of {cycleTotal} active team members reviewed</span>
-                    <strong>{cyclePercent}%</strong>
-                  </div>
-                  <div className="manager-progress-track" aria-hidden="true">
-                    <span style={{ width: `${cyclePercent}%` }} />
-                  </div>
+                <div style={{ padding: "0 20px 20px" }}>
                   {data.pendingReviewList.length ? (
-                    <ul className="manager-pending-list">
-                      {data.pendingReviewList.slice(0, 5).map((person) => (
-                        <li key={person.employeeId}>
+                    <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 8 }}>
+                      {data.pendingReviewList.slice(0, 8).map((person) => (
+                        <li
+                          key={person.employeeId}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 10,
+                            padding: "10px 12px",
+                            border: "1px solid var(--line)",
+                                        borderRadius: 8,
+                            background: "#fff",
+                          }}
+                        >
                           <span className="person-avatar">{initials(person.employeeName)}</span>
-                          <span>
-                            <strong>{person.employeeName}</strong>
-                            <small>{person.employeeCode} · {person.jobTitle || "Team member"}</small>
+                          <span style={{ display: "flex", minWidth: 0, flexDirection: "column", gap: 2 }}>
+                            <strong style={{ fontSize: 11 }}>{person.employeeName}</strong>
+                            <small style={{ color: "#8a99a5", fontSize: 9 }}>{person.employeeCode} · {person.jobTitle || "Team member"}</small>
                           </span>
+                          <span style={{ marginLeft: "auto", fontSize: 10, color: "#6b7280" }}>Pending</span>
                         </li>
                       ))}
                     </ul>
                   ) : (
-                    <p className="manager-note">Every active team member has a review in this cycle.</p>
+                    <div style={{ padding: "20px", textAlign: "center", color: "#6b7280", fontSize: 12 }}>
+                      Every active team member has a review in this cycle.
+                    </div>
                   )}
                 </div>
               ) : (
@@ -312,86 +200,34 @@ export function ManagerDashboard() {
               )}
             </section>
 
+            {/* Quick actions */}
             <section className="panel dashboard-panel">
               <div className="panel-toolbar">
                 <div>
-                  <h2>Recent feedback</h2>
-                  <p>Latest reviews for your department</p>
+                  <h2>Quick Actions</h2>
+                  <p>Common tasks for your team</p>
                 </div>
-                <Link className="text-link" href="/assessments">View history <ArrowRight size={15} /></Link>
               </div>
-              {data.recentReviews.length ? (
-                <div className="feedback-list">
-                  {data.recentReviews.map((review) => (
-                    <div className="feedback-item" key={review.id}>
-                      <span className="person-avatar">{initials(review.employeeName)}</span>
-                      <div className="feedback-copy">
-                        <strong>{review.employeeName}</strong>
-                        <span>{review.cycleName ?? "Review cycle"} · {formatDate(review.createdAt)}</span>
-                      </div>
-                      <span className={`score-chip ${scoreTone(review.score)}`}>{Math.round(review.score)}</span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="empty-state manager-empty">
-                  <span className="empty-state-icon"><ClipboardCheck size={19} /></span>
-                  <h3>No feedback yet</h3>
-                  <p>Reviews recorded for your department will appear here.</p>
-                </div>
-              )}
+              <div style={{ padding: "0 20px 20px", display: "flex", flexDirection: "column", gap: 10 }}>
+                <Link
+                  href="/attendance"
+                  className="button button-outline button-full"
+                  onClick={() => {}}
+                >
+                  <Clock3 size={15} aria-hidden="true" />
+                  View Team Attendance
+                </Link>
+                <Link
+                  href="/reviews"
+                  className="button button-outline button-full"
+                  onClick={() => {}}
+                >
+                  <ClipboardCheck size={15} aria-hidden="true" />
+                  Open Review Hub
+                </Link>
+              </div>
             </section>
           </div>
-
-          <section className="panel manager-roster-panel">
-            <div className="panel-toolbar">
-              <div>
-                <h2>Department roster</h2>
-                <p>{data.roster.length} {data.roster.length === 1 ? "person" : "people"} · {leave.pending} pending leave {leave.pending === 1 ? "request" : "requests"}</p>
-              </div>
-              <Link className="text-link" href="/employees">Open directory <ArrowRight size={15} /></Link>
-            </div>
-            {data.roster.length ? (
-              <div className="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>EMPLOYEE</th>
-                      <th>JOB TITLE</th>
-                      <th>STATUS</th>
-                      <th>CHECK-IN</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.roster.map((person) => (
-                      <tr key={person.employeeId}>
-                        <td data-label="Employee">
-                          <div className="person-cell">
-                            <span className="person-avatar">{initials(person.employeeName)}</span>
-                            <span>
-                              <strong>{person.employeeName}</strong>
-                              <small>{person.employeeCode}</small>
-                            </span>
-                          </div>
-                        </td>
-                        <td data-label="Job title">{person.jobTitle || "Team member"}</td>
-                        <td data-label="Status">
-                          <span className={`status-pill ${statusTone(person.status)}`}><i />{person.status}</span>
-                        </td>
-                        <td data-label="Check-in">{person.checkInTime ?? "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="empty-state">
-                <span className="empty-state-icon"><Users size={19} /></span>
-                <h3>No team members yet</h3>
-                <p>Employees in your department will appear here.</p>
-              </div>
-            )}
-          </section>
         </>
       )}
     </>

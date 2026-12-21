@@ -20,18 +20,7 @@ type Phase = "idle" | "starting" | "scanning" | "verified" | "saving" | "error";
 const WASM_PATH = "/mediapipe/wasm";
 const MODEL_PATH = "/models/blaze_face_short_range.tflite";
 const HOLD_MS = 2400;
-const RING_RADIUS = 46;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-/**
- * Circular face-cam check-in.
- *
- * The browser only uses the camera to prove a human face is present: MediaPipe
- * detects a face locally, a green ring fills while the face is held in frame,
- * and only then is the check-in sent to the server. The server re-checks the
- * session, role, date and duplicate state — the flag alone is never trusted for
- * authorization, only for the liveness gesture.
- */
 export function FaceCheckIn({
   todayRecord,
   lateAfter,
@@ -78,11 +67,7 @@ export function FaceCheckIn({
     return () => {
       mountedRef.current = false;
       stopCamera();
-      try {
-        detectorRef.current?.close();
-      } catch {
-        // The detector may already be closed after an unmount.
-      }
+      try { detectorRef.current?.close(); } catch { /* ignore */ }
       detectorRef.current = null;
     };
   }, [stopCamera]);
@@ -174,7 +159,7 @@ export function FaceCheckIn({
             }
           }
         } catch {
-          // A dropped frame should never end the scan; the next frame retries.
+          // A dropped frame should never end the scan; retry next frame.
         }
       }
 
@@ -199,8 +184,6 @@ export function FaceCheckIn({
       return;
     }
 
-    // Some embedded browsers accept the camera request but never settle the
-    // promise. Fail with a clear retry instead of leaving the card spinning.
     const watchdog = window.setTimeout(() => {
       if (!mountedRef.current || startTokenRef.current !== token) return;
       startTokenRef.current += 1;
@@ -277,11 +260,7 @@ export function FaceCheckIn({
   const restart = () => {
     startTokenRef.current += 1;
     stopCamera();
-    try {
-      detectorRef.current?.close();
-    } catch {
-      // Ignore a detector that has already been released.
-    }
+    try { detectorRef.current?.close(); } catch { /* ignore */ }
     detectorRef.current = null;
     setProgress(0);
     progressRef.current = 0;
@@ -293,7 +272,6 @@ export function FaceCheckIn({
 
   const isBusy = phase === "starting" || phase === "saving";
   const showVerified = phase === "verified" && savedRecord;
-  const ringOffset = RING_CIRCUMFERENCE * (1 - progress);
 
   return (
     <section className="panel checkin-card" aria-labelledby="checkin-title">
@@ -309,72 +287,73 @@ export function FaceCheckIn({
               : `A face is detected on your device only. Check-ins after ${lateAfter} are marked late.`}
           </p>
         </div>
-        <span className={`checkin-badge ${showVerified ? "checkin-badge-done" : ""}`}>
-          {showVerified ? <ShieldCheck size={14} /> : <ScanFace size={14} />}
-          {showVerified ? "Verified" : "Live"}
-        </span>
       </div>
 
-      <div className={`face-frame ${phase === "scanning" ? "face-frame-live" : ""} ${showVerified ? "face-frame-done" : ""}`}>
-        <video
-          ref={videoRef}
-          className="face-video"
-          playsInline
-          muted
-          autoPlay
-          aria-label="Camera preview for face verification"
-        />
+      {/* Strictly centered circular camera frame */}
+      <div className="face-wrap">
+        <div className="face-frame">
+          <video
+            ref={videoRef}
+            className="face-video"
+            playsInline
+            muted
+            autoPlay
+            aria-label="Camera preview for face verification"
+          />
 
-        {!showVerified && phase !== "scanning" && phase !== "starting" && (
-          <div className="face-placeholder" aria-hidden="true">
-            <span className="face-placeholder-icon">
-              {phase === "error" ? <CameraOff size={30} /> : <Camera size={30} />}
-            </span>
-            <span>{phase === "error" ? "Camera paused" : "Camera off"}</span>
-          </div>
-        )}
+          {!showVerified && phase !== "scanning" && phase !== "starting" && (
+            <div className="face-placeholder" aria-hidden="true">
+              <span className="face-placeholder-icon">
+                {phase === "error" ? <CameraOff size={30} /> : <Camera size={30} />}
+              </span>
+              <span>{phase === "error" ? "Camera paused" : "Camera off"}</span>
+            </div>
+          )}
 
-        {phase === "starting" && (
-          <div className="face-placeholder" role="status">
-            <span className="face-placeholder-icon">
-              <Loader2 size={30} className="spin" />
-            </span>
-            <span>Starting camera…</span>
-          </div>
-        )}
+          {phase === "starting" && (
+            <div className="face-placeholder" role="status">
+              <span className="face-placeholder-icon">
+                <Loader2 size={30} className="spin" />
+              </span>
+              <span>Starting camera…</span>
+            </div>
+          )}
 
-        {phase === "scanning" && (
-          <>
-            <span className="face-guide" aria-hidden="true" />
-            <span className="face-scanline" aria-hidden="true" />
-          </>
-        )}
+          {phase === "scanning" && (
+            <>
+              <span className="face-guide" aria-hidden="true" />
+              <span className="face-scanline" aria-hidden="true" />
+            </>
+          )}
 
-        {showVerified && (
-          <div className="face-verified" role="status">
-            <span className="face-tick" aria-hidden="true">
-              <svg viewBox="0 0 52 52">
-                <circle className="face-tick-circle" cx="26" cy="26" r="24" />
-                <path className="face-tick-mark" d="M15 27.5 22.5 35 38 18" />
-              </svg>
-            </span>
-            <strong>{savedRecord.status}</strong>
-            <span>Checked in at {savedRecord.checkInTime}</span>
-          </div>
-        )}
+          {showVerified && (
+            <div className="face-verified" role="status">
+              <span className="face-tick" aria-hidden="true">
+                <svg viewBox="0 0 52 52">
+                  <circle className="face-tick-circle" cx="26" cy="26" r="24" />
+                  <path className="face-tick-mark" d="M15 27.5 22.5 35 38 18" />
+                </svg>
+              </span>
+              <strong>{savedRecord.status}</strong>
+              <span>Checked in at {savedRecord.checkInTime}</span>
+            </div>
+          )}
+        </div>
 
+        {/* Status ring centered around the circle */}
         <svg className="face-ring" viewBox="0 0 100 100" aria-hidden="true">
-          <circle className="face-ring-track" cx="50" cy="50" r={RING_RADIUS} />
+          <circle className="face-ring-track" cx="50" cy="50" r={46} />
           <circle
             className={`face-ring-progress ${showVerified ? "is-complete" : ""}`}
             cx="50"
             cy="50"
-            r={RING_RADIUS}
-            style={{ strokeDasharray: RING_CIRCUMFERENCE, strokeDashoffset: ringOffset }}
+            r={46}
+            style={{ strokeDasharray: 2 * Math.PI * 46, strokeDashoffset: 2 * Math.PI * 46 * (1 - progress) }}
           />
         </svg>
       </div>
 
+      {/* Clear helper text below */}
       <div className="checkin-progress" aria-live="polite">
         {error ? (
           <p className="checkin-message checkin-message-error">
@@ -387,14 +366,9 @@ export function FaceCheckIn({
             <span>{message ?? (showVerified ? "Have a productive day." : "Your camera stays on this device.")}</span>
           </p>
         )}
-
-        {phase === "scanning" && (
-          <div className="checkin-meter">
-            <span style={{ width: `${Math.round(progress * 100)}%` }} />
-          </div>
-        )}
       </div>
 
+      {/* Properly aligned action buttons */}
       <div className="checkin-actions">
         {showVerified ? (
           <span className="checkin-done-note">
@@ -402,18 +376,18 @@ export function FaceCheckIn({
             Attendance recorded for {savedRecord.employeeName}
           </span>
         ) : phase === "error" ? (
-          <button className="button button-primary button-full" type="button" onClick={restart}>
+          <button className="button button-primary" type="button" onClick={restart}>
             <RefreshCw size={16} aria-hidden="true" />
             Try again
           </button>
         ) : phase === "saving" || phase === "starting" ? (
-          <button className="button button-primary button-full" type="button" disabled>
+          <button className="button button-primary" type="button" disabled>
             <Loader2 size={16} className="spin" aria-hidden="true" />
             {phase === "saving" ? "Saving check-in…" : "Preparing camera…"}
           </button>
         ) : phase === "scanning" ? (
           <button
-            className="button button-outline button-full"
+            className="button button-outline"
             type="button"
             onClick={() => {
               stopCamera();
@@ -425,9 +399,9 @@ export function FaceCheckIn({
             Cancel scan
           </button>
         ) : (
-          <button className="button button-primary button-full" type="button" onClick={startCamera}>
+          <button className="button button-primary" type="button" onClick={startCamera}>
             <Camera size={16} aria-hidden="true" />
-            Start face check-in
+            Sign In to Work
           </button>
         )}
       </div>
