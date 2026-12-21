@@ -5,7 +5,7 @@ import { requireApiUser } from "@/lib/auth/api-guard";
 import { getDataScope, employeeScopeSql } from "@/lib/auth/scope";
 import { writeAudit, toJson, parseJson } from "@/lib/reviews/service";
 import { ensureReviewsReady, listTemplates, createTemplate, getCycleConfig, saveCycleConfig, syncParticipants, listParticipants, listEntries, upsertEntry, markStageSubmitted, reopenParticipant, reassignManager, setFinalScore, releaseParticipant, acknowledgeParticipant, setOutcome, listAudit, getParticipant } from "@/lib/reviews/repo";
-import { assertReason, clampScore, getConfigFromRow } from "@/lib/reviews/service";
+import { assertReason, clampScore, getConfigFromRow, nowIso } from "@/lib/reviews/service";
 
 function err(message: string, status = 400) { return NextResponse.json({ error: message }, { status }); }
 
@@ -210,6 +210,50 @@ export async function POST(request: NextRequest) {
       if (!cycleId) return err("cycle_id is required");
       const result = await syncParticipants(db, cycleId, actor);
       return NextResponse.json(result);
+    }
+
+    if (action === "create-cycle") {
+      if (!["admin","super_admin"].includes(auth.session.role)) return err("Forbidden", 403);
+      const name = String(body.name || "").trim();
+      const starts_on = String(body.starts_on || "");
+      const ends_on = String(body.ends_on || "");
+      const status = String(body.status || "Draft");
+      const duration_days = Number(body.duration_days || 90);
+      const cycle_type = String(body.cycle_type || "90_day");
+
+      if (!name) return err("Cycle name is required.");
+      if (!starts_on || !ends_on) return err("Start and end dates are required.");
+      if (ends_on < starts_on) return err("End date must be after start date.");
+      if (!["Draft","Active"].includes(status)) return err("Invalid status.");
+
+      const id = randomUUID();
+      await db.run(
+        `INSERT INTO performance_periods (period_id, name, starts_on, ends_on, status, cycle_type, duration_days, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, name, starts_on, ends_on, status, cycle_type, duration_days, nowIso()
+      );
+
+      // Auto-sync participants for the new cycle
+      try {
+        await syncParticipants(db, id, { id: auth.session.userId, role: auth.session.role });
+      } catch (e) {
+        console.error("[Reviews] Participant sync for new cycle failed:", e);
+      }
+
+      await writeAudit(db, {
+        entity_type: "cycle",
+        entity_id: id,
+        cycle_id: id,
+        participant_id: null,
+        actor_user_id: auth.session.userId,
+        actor_role: auth.session.role,
+        action: "cycle_created",
+        old_value: null,
+        new_value: toJson({ name, starts_on, ends_on, status, cycle_type, duration_days }),
+        reason: null,
+      });
+
+      return NextResponse.json({ ok: true, cycle: { id, name, starts_on, ends_on, status, cycle_type, duration_days } });
     }
 
     if (action === "submit-entry") {

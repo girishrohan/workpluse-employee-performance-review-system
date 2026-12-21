@@ -133,7 +133,7 @@ export function ReviewWorkspace({
   }
 
   if (isAdmin) {
-    return <AdminReviewView cycles={cycles} assessments={assessments} participants={participants} busy={busy} run={run} cycleId={cycleId} setNotice={setNotice} refreshAll={refreshAll} />;
+    return <AdminReviewView cycles={cycles} assessments={assessments} participants={participants} busy={busy} run={run} cycleId={cycleId} setCycleId={setCycleId} setNotice={setNotice} refreshAll={refreshAll} />;
   }
 
   if (isManager) {
@@ -376,12 +376,15 @@ function ManagerReviews({ participants, cycle, busy, run, cycleId, setNotice, re
 
 /* ── Admin Review Hub ── */
 
-function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId, setNotice, refreshAll }: { cycles: Cycle[]; assessments: Assessment[]; participants: Participant[]; busy: string | null; run: (label: string, fn: () => Promise<void>) => Promise<void>; cycleId: string; setNotice: (n: { tone: "success" | "error"; message: string }) => void; refreshAll: () => Promise<void> }) {
+function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId, setCycleId, setNotice, refreshAll }: { cycles: Cycle[]; assessments: Assessment[]; participants: Participant[]; busy: string | null; run: (label: string, fn: () => Promise<void>) => Promise<void>; cycleId: string; setCycleId: (id: string) => void; setNotice: (n: { tone: "success" | "error"; message: string }) => void; refreshAll: () => Promise<void> }) {
   const [selectedCycleId, setSelectedCycleId] = useState<string>(cycleId || cycles[0]?.id || "");
   const [searchQuery, setSearchQuery] = useState("");
   const [deptFilter, setDeptFilter] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [newCycleOpen, setNewCycleOpen] = useState(false);
+  const [newCycleForm, setNewCycleForm] = useState<{ name: string; duration: "90" | "120" | "custom"; startDate: string; endDate: string; status: "Draft" | "Active" }>({ name: "", duration: "90", startDate: "", endDate: "", status: "Draft" });
+  const [creatingCycle, setCreatingCycle] = useState(false);
 
   const activeCycle = cycles.find((c: any) => c.id === selectedCycleId) || cycles[0];
   const cycleParticipants = participants.filter((p: any) => p.cycle_id === (activeCycle?.id || ""));
@@ -424,6 +427,40 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
     }
   }
 
+  async function createCycle() {
+    const { name, duration, startDate, endDate, status } = newCycleForm;
+    if (!name) return;
+    if (!startDate || !endDate) return;
+
+    setCreatingCycle(true);
+    try {
+      const res = await postJson({
+        action: "create-cycle",
+        name,
+        starts_on: startDate,
+        ends_on: endDate,
+        status,
+        cycle_type: duration === "custom" ? "custom" : duration === "90" ? "90_day" : "120_day",
+        duration_days: duration === "custom" ? "0" : duration,
+      });
+
+      const newCycleId = res.cycle?.id;
+      setNewCycleOpen(false);
+      setNewCycleForm({ name: "", duration: "90", startDate: "", endDate: "", status: "Draft" });
+
+      await refreshAll();
+
+      if (newCycleId) {
+        setSelectedCycleId(newCycleId);
+        setCycleId(newCycleId);
+      }
+    } catch (e: any) {
+      setNotice({ tone: "error", message: e?.message || "Failed to create cycle." });
+    } finally {
+      setCreatingCycle(false);
+    }
+  }
+
   function startEdit(p: Participant) {
     setEditing((prev) => ({
       ...prev,
@@ -450,6 +487,17 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
           <div>
             <h2>Review Hub</h2>
             <p>Admin final scoring, promotion, and recognition for Employees, HR, and Managers.</p>
+          </div>
+          <div className="header-actions">
+            <button
+              className="button button-primary"
+              type="button"
+              onClick={() => setNewCycleOpen(true)}
+              disabled={creatingCycle}
+            >
+              <Plus size={15} />
+              {creatingCycle ? "Creating…" : "New Review Cycle"}
+            </button>
           </div>
         </div>
       </section>
@@ -752,6 +800,124 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
           </div>
         </section>
       )}
-    </div>
+      
+      {/* Create Cycle Modal */}
+      {newCycleOpen && (
+        <div className="confirm-backdrop" onClick={() => setNewCycleOpen(false)}>
+          <div
+            className="confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="create-cycle-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="panel-toolbar">
+              <div>
+                <h2 id="create-cycle-title">New Review Cycle</h2>
+                <p>Create a review cycle and start scoring employees right away.</p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close"
+                onClick={() => setNewCycleOpen(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <form className="data-form" onSubmit={(e) => {
+              e.preventDefault();
+              createCycle();
+            }}>
+              <label className="field field-wide">
+                <span>Cycle Name</span>
+                <input
+                  type="text"
+                  value={newCycleForm.name}
+                  onChange={(e) => setNewCycleForm({ ...newCycleForm, name: e.target.value })}
+                  placeholder="e.g. FY2026 Q4 Review Cycle"
+                  required
+                />
+              </label>
+              <label className="field field-wide">
+                <span>Duration</span>
+                <select
+                  value={newCycleForm.duration}
+                  onChange={(e) => {
+                    const val = e.target.value as "90" | "120" | "custom";
+                    const form: { name: string; duration: "90" | "120" | "custom"; startDate: string; endDate: string; status: "Draft" | "Active" } = { ...newCycleForm, duration: val };
+                    if (val !== "custom" && newCycleForm.startDate) {
+                      const d = new Date(newCycleForm.startDate);
+                      d.setDate(d.getDate() + (val === "90" ? 90 : 120));
+                      form.endDate = d.toISOString().slice(0, 10);
+                    }
+                    setNewCycleForm(form);
+                  }}
+                >
+                  <option value="90">90 days</option>
+                  <option value="120">120 days</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </label>
+              <label className="field field-wide">
+                <span>Start Date</span>
+                <input
+                  type="date"
+                  value={newCycleForm.startDate}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const form: { name: string; duration: "90" | "120" | "custom"; startDate: string; endDate: string; status: "Draft" | "Active" } = { ...newCycleForm, startDate: val };
+                    if (newCycleForm.duration !== "custom" && val) {
+                      const d = new Date(val);
+                      d.setDate(d.getDate() + (newCycleForm.duration === "90" ? 90 : 120));
+                      form.endDate = d.toISOString().slice(0, 10);
+                    }
+                    setNewCycleForm(form);
+                  }}
+                  required
+                />
+              </label>
+              <label className="field field-wide">
+                <span>End Date</span>
+                <input
+                  type="date"
+                  value={newCycleForm.endDate}
+                  onChange={(e) => setNewCycleForm({ ...newCycleForm, endDate: e.target.value })}
+                  required
+                  disabled={newCycleForm.duration !== "custom"}
+                />
+              </label>
+              <label className="field field-wide">
+                <span>Status</span>
+                <select
+                  value={newCycleForm.status}
+                  onChange={(e) => setNewCycleForm({ ...newCycleForm, status: e.target.value as "Draft" | "Active" })}
+                >
+                  <option value="Draft">Draft</option>
+                  <option value="Active">Active</option>
+                </select>
+              </label>
+              <div className="form-actions">
+                <button
+                  className="button button-primary"
+                  type="submit"
+                  disabled={creatingCycle || !newCycleForm.name || !newCycleForm.startDate || !newCycleForm.endDate}
+                >
+                  {creatingCycle ? "Creating…" : "Create Cycle"}
+                </button>
+                <button
+                  className="button button-outline"
+                  type="button"
+                  onClick={() => setNewCycleOpen(false)}
+                  disabled={creatingCycle}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      </div>
   );
 }
