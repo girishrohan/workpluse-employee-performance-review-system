@@ -780,6 +780,8 @@ export async function getAdminAttendance(
     role?: string;
     employeeCode?: string | null;
     employeeId?: string | null;
+    targetEmployeeId?: string | null;
+    targetEmployeeCode?: string | null;
   }
 ): Promise<AdminAttendancePayload> {
   const db = await attendanceDb();
@@ -790,6 +792,8 @@ export async function getAdminAttendance(
   const role = filters.role;
   const employeeCode = filters.employeeCode;
   const employeeId = filters.employeeId;
+  const targetEmployeeId = filters.targetEmployeeId;
+  const targetEmployeeCode = filters.targetEmployeeCode;
 
   const isAdminOrHr = role === 'admin' || role === 'super_admin' || role === 'hr';
   const isManager = role === 'manager';
@@ -819,6 +823,17 @@ export async function getAdminAttendance(
     } else if (isEmployee) {
       rosterQuery += ` AND employee_id = ?`;
       rosterParams.push(employeeId);
+    }
+  }
+
+  // Admin/HR targeting a specific employee for review context
+  if (isAdminOrHr) {
+    if (targetEmployeeId) {
+      rosterQuery += ` AND employee_id = ?`;
+      rosterParams.push(targetEmployeeId);
+    } else if (targetEmployeeCode) {
+      rosterQuery += ` AND employee_code = ?`;
+      rosterParams.push(targetEmployeeCode);
     }
   }
 

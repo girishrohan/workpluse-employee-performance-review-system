@@ -19,6 +19,8 @@ export async function GET(request: NextRequest) {
         role: auth.session.role,
         employeeCode: auth.session.employeeCode,
         employeeId: auth.session.userId,
+        targetEmployeeId: params.get('target_employee_id') || undefined,
+        targetEmployeeCode: params.get('target_employee_code') || undefined,
       })
     );
   } catch (error) {

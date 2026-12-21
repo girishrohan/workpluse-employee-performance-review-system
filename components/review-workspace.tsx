@@ -119,7 +119,7 @@ export function ReviewWorkspace({
   }
 
   if (isAdmin) {
-    return <AdminReviewView cycles={cycles} assessments={assessments} participants={participants} busy={busy} run={run} cycleId={cycleId} setNotice={setNotice} />;
+    return <AdminReviewView cycles={cycles} assessments={assessments} participants={participants} busy={busy} run={run} cycleId={cycleId} setNotice={setNotice} refreshAll={refreshAll} />;
   }
 
   return (
@@ -232,6 +232,12 @@ function EmployeeReviews({ participant, cycle, config, busy, run, selected, setS
                   <p>{p.manager_advice}</p>
                 </div>
               )}
+              {p.admin_score != null && (
+                <div className="review-step-field">
+                  <span className="review-step-label">Admin final score</span>
+                  <p>{p.admin_score}</p>
+                </div>
+              )}
               {p.admin_advice && (
                 <div className="review-step-field">
                   <span className="review-step-label">Admin improvement advice</span>
@@ -258,6 +264,19 @@ function EmployeeReviews({ participant, cycle, config, busy, run, selected, setS
       </div>
     </section>
   );
+}
+
+function peerDone(p: Participant | null): boolean {
+  return !!p?.peer_submitted_at;
+}
+
+function formatPromotionDecision(d: string): string {
+  switch (d) {
+    case "promote": return "Promoted";
+    case "keep_current": return "Kept current role";
+    case "needs_coaching": return "Needs coaching";
+    default: return d;
+  }
 }
 
 function ManagerReviews({ participants, cycleId, cycle, config, busy, run, refreshAll, tab, setTab, selected, setSelected }: any) {
@@ -299,24 +318,16 @@ function ManagerReviews({ participants, cycleId, cycle, config, busy, run, refre
   );
 }
 
-function peerDone(p: Participant | null): boolean {
-  return !!p?.peer_submitted_at;
-}
+/* ── Admin Review Hub ── */
 
-function formatPromotionDecision(d: string): string {
-  switch (d) {
-    case "promote": return "Promoted";
-    case "keep_current": return "Kept current role";
-    case "needs_coaching": return "Needs coaching";
-    default: return d;
-  }
-}
-
-function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId, setNotice }: any) {
-  const [reviewTab, setReviewTab] = useState<"cycles" | "employees">("cycles");
+function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId, setNotice, refreshAll }: any) {
+  const [selectedCycleId, setSelectedCycleId] = useState<string>(cycleId || cycles[0]?.id || "");
   const [searchQuery, setSearchQuery] = useState("");
   const [deptFilter, setDeptFilter] = useState("");
+  const [roleFilter, setRoleFilter] = useState("");
   const [reviewing, setReviewing] = useState<Participant | null>(null);
+  const [drawerBusy, setDrawerBusy] = useState(false);
+  const [drawerData, setDrawerData] = useState<{ tasks: any; attendance: any } | null>(null);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [adminScore, setAdminScore] = useState<number | null>(null);
   const [adminAdvice, setAdminAdvice] = useState("");
@@ -324,15 +335,43 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
   const [promotedRole, setPromotedRole] = useState("");
   const [promotedTitle, setPromotedTitle] = useState("");
 
-  const activeCycle = cycles.find((c: any) => c.id === cycleId) || cycles[0];
+  const activeCycle = cycles.find((c: any) => c.id === selectedCycleId) || cycles[0];
   const cycleParticipants = participants.filter((p: any) => p.cycle_id === (activeCycle?.id || ""));
   const filteredParticipants = cycleParticipants.filter((p: any) => {
     const matchesSearch = p.employee_name.toLowerCase().includes(searchQuery.toLowerCase()) || p.employee_code.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesDept = !deptFilter || p.department === deptFilter;
-    return matchesSearch && matchesDept;
+    const matchesRole = !roleFilter || (p.job_title || "").toLowerCase().includes(roleFilter.toLowerCase());
+    return matchesSearch && matchesDept && matchesRole;
   });
 
   const departments = Array.from(new Set(participants.map((p: any) => p.department))).sort();
+
+  async function fetchDrawerData(p: any) {
+    setDrawerBusy(true);
+    try {
+      const [tasksRes, attRes] = await Promise.all([
+        fetch(`/api/workspace/reviews?action=task-metrics&employee_id=${encodeURIComponent(p.employee_id)}&cycle_id=${encodeURIComponent(activeCycle?.id || "")}`, { cache: "no-store" }),
+        fetch(`/api/attendance/admin-summary?role=admin&target_employee_id=${encodeURIComponent(p.employee_id)}&target_employee_code=${encodeURIComponent(p.employee_code)}`, { cache: "no-store" }),
+      ]);
+      const tasks = tasksRes.ok ? await tasksRes.json() : null;
+      const att = attRes.ok ? await attRes.json() : null;
+      setDrawerData({ tasks, attendance: att });
+    } catch (e) {
+      setDrawerData(null);
+    } finally {
+      setDrawerBusy(false);
+    }
+  }
+
+  async function openReview(p: any) {
+    setReviewing(p);
+    setAdminScore(p.admin_score ?? null);
+    setAdminAdvice(p.admin_advice || "");
+    setPromotionDecision((p.promotion_decision as "promote" | "keep_current" | "needs_coaching") || "keep_current");
+    setPromotedRole(p.promoted_role || "");
+    setPromotedTitle(p.promoted_title || "");
+    await fetchDrawerData(p);
+  }
 
   async function submitAdminReview() {
     if (!reviewing) return;
@@ -353,84 +392,94 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
       setPromotionDecision("keep_current");
       setPromotedRole("");
       setPromotedTitle("");
-      run("Review submitted");
+      setDrawerData(null);
+      await refreshAll();
+      setNotice({ tone: "success", message: "Review saved." });
     } catch (e: any) {
-      setNotice({ tone: "error", message: e?.message || "Failed to submit review." });
+      setNotice({ tone: "error", message: e?.message || "Failed to save review." });
     } finally {
       setReviewBusy(false);
     }
   }
+
+  const assessmentCount = activeCycle ? assessments.filter((a: Assessment) => a.cycle_id === activeCycle.id).length : 0;
 
   return (
     <div className="stack-gap">
       <section className="panel">
         <div className="panel-toolbar">
           <div>
-            <h2>Review Hub</h2>
-            <p>System-wide view of review cycles. Individual scores, feedback, calibration, and release are owned by HR.</p>
+            <h2>Admin Review Hub</h2>
+            <p>Review, score, and finalize performance for Employees, HR, and Managers across all review cycles.</p>
           </div>
         </div>
       </section>
 
-      <div className="review-tabs">
-        <button className={`review-tab ${reviewTab === "cycles" ? "review-tab-active" : ""}`} type="button" onClick={() => setReviewTab("cycles")}>
-          <CalendarDays size={16} aria-hidden="true" />
-          Cycles
-        </button>
-        <button className={`review-tab ${reviewTab === "employees" ? "review-tab-active" : ""}`} type="button" onClick={() => setReviewTab("employees")}>
-          <Users size={16} aria-hidden="true" />
-          Review Employees
-        </button>
-      </div>
-
-      {reviewTab === "cycles" ? (
-        <section className="panel" style={{ marginTop: 16 }}>
-          <div className="panel-toolbar">
-            <div>
-              <h3>Cycle status summary</h3>
-              <p>{cycles.length} review cycle{cycles.length !== 1 ? "s" : ""} across the workspace.</p>
-            </div>
+      {/* Cycle cards — clickable to select */}
+      <section className="panel" style={{ marginTop: 16 }}>
+        <div className="panel-toolbar">
+          <div>
+            <h3>Review Cycles</h3>
+            <p>{cycles.length} review cycle{cycles.length !== 1 ? "s" : ""} across the workspace.</p>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: 12, padding: "0 20px 20px" }}>
-            {cycles.length ? cycles.map((cycle: Cycle) => {
-              const assessmentCount = assessments.filter((a: Assessment) => a.cycle_id === cycle.id).length;
-              return (
-                <div key={cycle.id} className="panel" style={{ padding: 16, border: "1px solid var(--line)", background: "var(--surface)" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, marginBottom: 8 }}>
-                    <div>
-                      <div style={{ fontWeight: 700, color: "var(--ink)", fontSize: 15 }}>{cycle.name}</div>
-                      <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
-                        {cycle.starts_on && cycle.ends_on ? `${new Date(cycle.starts_on).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })} — ${new Date(cycle.ends_on).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : "Date range not set"}
-                      </div>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))", gap: 12, padding: "0 20px 20px" }}>
+          {cycles.length ? cycles.map((cycle: Cycle) => {
+            const count = assessments.filter((a: Assessment) => a.cycle_id === cycle.id).length;
+            const isSelected = cycle.id === selectedCycleId;
+            return (
+              <div
+                key={cycle.id}
+                onClick={() => setSelectedCycleId(cycle.id)}
+                className={`panel cycle-card ${isSelected ? "cycle-card-selected" : ""}`}
+                style={{
+                  padding: 16,
+                  border: `1px solid ${isSelected ? "var(--ink)" : "var(--line)"}`,
+                  background: isSelected ? "var(--surface-soft)" : "var(--surface)",
+                  cursor: "pointer",
+                  transition: "all 0.2s ease",
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, marginBottom: 8 }}>
+                  <div>
+                    <div style={{ fontWeight: 700, color: "var(--ink)", fontSize: 15 }}>{cycle.name}</div>
+                    <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
+                      {cycle.starts_on && cycle.ends_on ? `${new Date(cycle.starts_on).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })} — ${new Date(cycle.ends_on).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : "Date range not set"}
                     </div>
-                    <span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Completed" ? "status-muted" : "status-pending"}`}>
-                      <i />{cycle.status}
-                    </span>
                   </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line-strong)" }}>
-                    <span style={{ fontSize: 12, color: "var(--muted)" }}>Assessments recorded</span>
-                    <span style={{ fontSize: 18, fontWeight: 800, color: "var(--ink)" }}>{assessmentCount}</span>
-                  </div>
+                  <span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Completed" ? "status-muted" : "status-pending"}`}>
+                    <i />{cycle.status}
+                  </span>
                 </div>
-              );
-            }) : (
-              <div className="empty-state" style={{ textAlign: "left", padding: 20 }}>
-                <h3>No review cycles yet</h3>
-                <p>HR can create review cycles in Review Management.</p>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, paddingTop: 10, borderTop: "1px solid var(--line-strong)" }}>
+                  <span style={{ fontSize: 12, color: "var(--muted)" }}>Assessments recorded</span>
+                  <span style={{ fontSize: 18, fontWeight: 800, color: "var(--ink)" }}>{count}</span>
+                </div>
+                <div style={{ marginTop: 8, fontSize: 12, color: "var(--muted)" }}>
+                  {isSelected ? "Selected — click to choose another" : "Click to select this cycle"}
+                </div>
               </div>
-            )}
-          </div>
-        </section>
-      ) : (
+            );
+          }) : (
+            <div className="empty-state" style={{ textAlign: "left", padding: 20 }}>
+              <h3>No review cycles yet</h3>
+              <p>HR can create review cycles in Review Management.</p>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* People roster under selected cycle */}
+      {activeCycle && (
         <section className="panel" style={{ marginTop: 16 }}>
           <div className="panel-toolbar">
             <div>
-              <h3>Review Employees</h3>
-              <p>Review and finalize employee performance for {activeCycle?.name || "current cycle"}.</p>
+              <h3>People Roster — {activeCycle.name}</h3>
+              <p>Review Employees, HR, and Managers</p>
             </div>
           </div>
 
-          <div className="admin-review-filters">
+          <div className="admin-review-filters" style={{ padding: "0 20px 12px" }}>
             <div className="filter-group">
               <label className="filter-label">Search</label>
               <input
@@ -450,8 +499,18 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
               </select>
             </div>
             <div className="filter-group">
+              <label className="filter-label">Role</label>
+              <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
+                <option value="">All roles</option>
+                <option value="Employee">Employee</option>
+                <option value="Manager">Manager</option>
+                <option value="HR">HR</option>
+                <option value="Admin">Admin</option>
+              </select>
+            </div>
+            <div className="filter-group">
               <label className="filter-label">Status</label>
-              <select value={reviewTab === "employees" ? "reviewed" : ""} onChange={(e) => {}}>
+              <select value={reviewing ? "" : ""} onChange={(e) => {}}>
                 <option value="">All statuses</option>
                 <option value="pending">Pending Review</option>
                 <option value="reviewed">Reviewed</option>
@@ -459,7 +518,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
             </div>
           </div>
 
-          <div className="table-wrap">
+          <div className="table-wrap" style={{ padding: "0 20px 20px" }}>
             <table>
               <thead>
                 <tr>
@@ -490,7 +549,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                       </div>
                     </td>
                     <td data-label="Department">{p.department}</td>
-                    <td data-label="Role">{p.job_title}</td>
+                    <td data-label="Role">{p.job_title || "—"}</td>
                     <td data-label="Status">
                       <span className={`status-pill ${p.admin_score ? "status-active" : "status-pending"}`}>
                         <i />{p.admin_score ? "Reviewed" : "Pending"}
@@ -500,14 +559,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                       <button
                         className="button button-primary button-sm"
                         type="button"
-                        onClick={() => {
-                          setReviewing(p);
-                          setAdminScore(p.admin_score ?? null);
-                          setAdminAdvice(p.admin_advice || "");
-                          setPromotionDecision((p.promotion_decision as "promote" | "keep_current" | "needs_coaching") || "keep_current");
-                          setPromotedRole(p.promoted_role || "");
-                          setPromotedTitle(p.promoted_title || "");
-                        }}
+                        onClick={() => openReview(p)}
                       >
                         Review
                       </button>
@@ -517,7 +569,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                   <tr>
                     <td colSpan={5}>
                       <div className="empty-state" style={{ textAlign: "center", padding: 20 }}>
-                        <h3>No employees found</h3>
+                        <h3>No people found</h3>
                         <p>No employees match your search and filters.</p>
                       </div>
                     </td>
@@ -529,19 +581,20 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
         </section>
       )}
 
+      {/* Review drawer / modal */}
       {reviewing && (
-        <div className="confirm-backdrop" onClick={() => !reviewBusy && setReviewing(null)}>
+        <div className="confirm-backdrop" onClick={() => !drawerBusy && !reviewBusy && setReviewing(null)}>
           <div
-            className="confirm-dialog"
+            className="review-drawer"
             role="dialog"
             aria-modal="true"
-            aria-labelledby="review-title"
+            aria-labelledby="review-drawer-title"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="panel-toolbar">
               <div>
-                <h2 id="review-title">Review {reviewing.employee_name}</h2>
-                <p>{reviewing.employee_name} · {reviewing.employee_code} · {reviewing.department}</p>
+                <h2 id="review-drawer-title">Review {reviewing.employee_name}</h2>
+                <p>{reviewing.employee_name} · {reviewing.employee_code} · {reviewing.department} · {reviewing.job_title || "—"}</p>
               </div>
               <button
                 type="button"
@@ -557,8 +610,91 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
               e.preventDefault();
               submitAdminReview();
             }}>
+              {/* Task / Work Summary */}
+              {drawerData?.tasks && (
+                <section className="review-drawer-section" style={{ marginBottom: 16 }}>
+                  <h3 style={{ fontSize: 14, color: "var(--ink)", marginBottom: 8 }}>Task / Work Summary</h3>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 10 }}>
+                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "var(--surface)" }}>
+                      <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Total Tasks</div>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: "var(--ink)" }}>{drawerData.tasks.total_tasks ?? 0}</div>
+                    </div>
+                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "var(--surface)" }}>
+                      <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Completed</div>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: "#1f7a55" }}>{drawerData.tasks.completed_tasks ?? 0}</div>
+                    </div>
+                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "var(--surface)" }}>
+                      <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Overdue</div>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: "#b3402e" }}>{drawerData.tasks.overdue_tasks ?? 0}</div>
+                    </div>
+                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "var(--surface)" }}>
+                      <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Completion Rate</div>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: "var(--ink)" }}>{drawerData.tasks.completion_rate ?? 0}%</div>
+                    </div>
+                  </div>
+                  {drawerData.tasks.tasks && drawerData.tasks.tasks.length > 0 && (
+                    <div style={{ marginTop: 10 }}>
+                      <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 6 }}>Recent Tasks</div>
+                      <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 6 }}>
+                        {drawerData.tasks.tasks.slice(0, 5).map((t: any, i: number) => (
+                          <li key={i} style={{ padding: 6, border: "1px solid var(--line)", borderRadius: 6, background: "var(--surface)", fontSize: 13, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                            <span>{t.title}</span>
+                            <span style={{ fontSize: 11, color: t.status === "completed" ? "#1f7a55" : t.status === "overdue" ? "#b3402e" : "var(--muted)", textTransform: "uppercase", fontWeight: 600 }}>{t.status}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* Attendance Consistency */}
+              {drawerData?.attendance && (
+                <section className="review-drawer-section" style={{ marginBottom: 16 }}>
+                  <h3 style={{ fontSize: 14, color: "var(--ink)", marginBottom: 8 }}>Attendance Consistency</h3>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 10 }}>
+                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "var(--surface)" }}>
+                      <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Present</div>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: "#1f7a55" }}>{drawerData.attendance.counts?.present ?? 0}</div>
+                    </div>
+                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "var(--surface)" }}>
+                      <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Late</div>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: "#b3402e" }}>{drawerData.attendance.counts?.late ?? 0}</div>
+                    </div>
+                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "var(--surface)" }}>
+                      <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Absent</div>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: "#8a6d1d" }}>{drawerData.attendance.counts?.absent ?? 0}</div>
+                    </div>
+                    <div style={{ padding: 10, border: "1px solid var(--line)", borderRadius: 8, background: "var(--surface)" }}>
+                      <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: "0.5px", marginBottom: 4 }}>Attendance Rate</div>
+                      <div style={{ fontSize: 20, fontWeight: 700, color: "var(--ink)" }}>{drawerData.attendance.counts?.rate ?? 0}%</div>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* Manager Preliminary Review */}
+              {(reviewing.manager_score != null || reviewing.manager_advice) && (
+                <section className="review-drawer-section" style={{ marginBottom: 16 }}>
+                  <h3 style={{ fontSize: 14, color: "var(--ink)", marginBottom: 8 }}>Manager Preliminary Review</h3>
+                  {reviewing.manager_score != null && (
+                    <div style={{ marginBottom: 8 }}>
+                      <span style={{ fontSize: 12, color: "var(--muted)" }}>Manager Score</span>
+                      <div style={{ fontSize: 18, fontWeight: 700, color: "var(--ink)" }}>{reviewing.manager_score}</div>
+                    </div>
+                  )}
+                  {reviewing.manager_advice && (
+                    <div>
+                      <span style={{ fontSize: 12, color: "var(--muted)", marginBottom: 4, display: "block" }}>Manager Feedback</span>
+                      <p style={{ color: "var(--ink)", margin: 0 }}>{reviewing.manager_advice}</p>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* Admin Final Score */}
               <label className="field field-wide">
-                <span>Admin Final Score (1-100)</span>
+                <span>Admin Final Score (1–100)</span>
                 <input
                   type="number"
                   min="1"
@@ -569,6 +705,8 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                   required
                 />
               </label>
+
+              {/* Improvement Advice */}
               <label className="field field-wide">
                 <span>Improvement Advice</span>
                 <textarea
@@ -576,9 +714,11 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                   rows={4}
                   required
                   onChange={(e) => setAdminAdvice(e.target.value)}
-                  placeholder="Provide constructive feedback to help this employee grow..."
+                  placeholder="Provide constructive feedback to help this employee grow for the organization..."
                 ></textarea>
               </label>
+
+              {/* Promotion Decision */}
               <label className="field field-wide">
                 <span>Promotion Decision</span>
                 <select
@@ -596,8 +736,9 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                   <option value="needs_coaching">Needs Coaching</option>
                 </select>
               </label>
+
               {promotionDecision === "promote" && (
-                <div className="form-actions">
+                <>
                   <label className="field field-wide">
                     <span>New Role</span>
                     <input
@@ -614,30 +755,31 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                       placeholder="e.g. Senior Software Engineer"
                     />
                   </label>
-                </div>
+                </>
               )}
-              <div className="form-actions">
+
+              <div className="form-actions" style={{ marginTop: 4 }}>
                 <button
                   className="button button-primary"
                   type="submit"
-                  disabled={reviewBusy || !adminScore || !adminAdvice}
+                  disabled={drawerBusy || reviewBusy || !adminScore || !adminAdvice}
                 >
-                  {reviewBusy ? "Saving…" : "Save Final Review"}
+                  {reviewBusy ? "Saving…" : "Save Review"}
                   <Save size={15} />
                 </button>
                 <button
                   className="button button-outline"
                   type="button"
                   onClick={() => setReviewing(null)}
-                  disabled={reviewBusy}
+                  disabled={drawerBusy || reviewBusy}
                 >
                   Cancel
                 </button>
               </div>
             </form>
-            </div>
+          </div>
         </div>
-        )}
-      </div>
-    );
+      )}
+    </div>
+  );
 }
