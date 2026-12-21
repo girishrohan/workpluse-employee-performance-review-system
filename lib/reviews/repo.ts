@@ -29,15 +29,15 @@ export function mapTemplate(row: DbRow): ReviewTemplate {
 
 export function mapParticipant(row: DbRow): ReviewParticipant {
   return {
-    id: String(row.id),
-    cycle_id: String(row.cycle_id),
+    id: row.id ? String(row.id) : randomUUID(),
+    cycle_id: row.cycle_id ? String(row.cycle_id) : "",
     employee_id: String(row.employee_id),
     employee_name: String(row.employee_name ?? row.full_name ?? "Employee"),
     employee_code: String(row.employee_code ?? ""),
     department: String(row.department ?? ""),
     manager_employee_id: asText(row.manager_employee_id),
-    status: (String(row.status ?? "pending") as ReviewStatus),
-    current_stage: (String(row.current_stage ?? "self") as ReviewStage),
+    status: row.status ? (String(row.status ?? "pending") as ReviewStatus) : "pending",
+    current_stage: row.current_stage ? (String(row.current_stage ?? "self") as ReviewStage) : "self",
     self_submitted_at: asText(row.self_submitted_at),
     peer_submitted_at: asText(row.peer_submitted_at),
     manager_submitted_at: asText(row.manager_submitted_at),
@@ -113,6 +113,39 @@ function eligibleByTenure(hireDate: unknown, cutoffDays: number): boolean {
   return days >= cutoffDays;
 }
 
+export async function seedDefaultScores(db: Database, cycleId: string): Promise<{ created: number }> {
+  // Insert participant records for all active employees who don't have one in this cycle,
+  // with a realistic default admin_score (68-94) if they don't already have one.
+  const employees = await db.all<DbRow[]>(`SELECT employee_id, employee_name, employee_code, department, hire_date, manager_employee_id, status FROM employees WHERE LOWER(status) NOT IN ('inactive', 'terminated')`);
+  let created = 0;
+  for (const e of employees) {
+    const existing = await db.get<{ id: string; admin_score: number | null }>(`SELECT id, admin_score FROM review_participants WHERE cycle_id = ? AND employee_id = ?`, cycleId as any, String(e.employee_id) as any);
+    if (existing) {
+      // Only set default admin_score if it's NULL (never overwrite an admin-saved score)
+      if (existing.admin_score == null) {
+        const defaultScore = 68 + Math.floor(Math.random() * 27); // 68-94
+        await db.run(
+          `UPDATE review_participants SET admin_score = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+          defaultScore as any, existing.id as any
+        );
+      }
+      continue;
+    }
+    const id = randomUUID();
+    const defaultScore = 68 + Math.floor(Math.random() * 27); // 68-94
+    await db.run(
+      `INSERT INTO review_participants (id, cycle_id, employee_id, status, current_stage, outcome_tag, admin_score, created_at, updated_at)
+       VALUES (?, ?, ?, 'pending', 'self', 'none', ?, ?, ?)`,
+      id as any, cycleId as any, String(e.employee_id) as any, defaultScore as any, nowIso() as any, nowIso() as any
+    );
+    created++;
+  }
+  if (created > 0) {
+    await writeAudit(db, { entity_type: "cycle", entity_id: cycleId, cycle_id: cycleId, participant_id: null, actor_user_id: "system", actor_role: "system", action: "default_scores_seeded", old_value: null, new_value: toJson({ created }), reason: null });
+  }
+  return { created };
+}
+
 export async function syncParticipants(db: Database, cycleId: string, actor: { id: string; role: string }) {
   const config = await getCycleConfig(db, cycleId);
   const employees = await db.all<DbRow[]>(`SELECT employee_id, employee_name, employee_code, department, hire_date, manager_employee_id, status FROM employees`);
@@ -131,23 +164,25 @@ export async function syncParticipants(db: Database, cycleId: string, actor: { i
     );
     created++;
   }
+  await seedDefaultScores(db, cycleId);
   await writeAudit(db, { entity_type: "cycle", entity_id: cycleId, cycle_id: cycleId, participant_id: null, actor_user_id: actor.id, actor_role: actor.role, action: "participants_synced", old_value: null, new_value: toJson({ created }), reason: null });
   return { created };
 }
 
 export async function listParticipants(db: Database, cycleId: string, scope?: { isWide: boolean; employeeIds: string[] }) {
   const args: SqlParam[] = [cycleId];
-  let where = "WHERE p.cycle_id = ?";
+  let where = "WHERE e.status NOT IN ('inactive', 'terminated')";
   if (scope && !scope.isWide) {
     if (!scope.employeeIds.length) return [];
-    where += ` AND p.employee_id IN (${scope.employeeIds.map(() => "?").join(",")})`;
+    where += ` AND e.employee_id IN (${scope.employeeIds.map(() => "?").join(",")})`;
     args.push(...scope.employeeIds);
   }
   const rows = await db.all<DbRow[]>(
-    `SELECT p.*, e.employee_name, e.employee_code, e.department, e.manager_employee_id, e.email as employee_email, e.job_title, u.role
-       FROM review_participants p
-       LEFT JOIN employees e ON e.employee_id = p.employee_id
+    `SELECT e.employee_id, e.employee_name, e.employee_code, e.department, e.manager_employee_id, e.email as employee_email, e.job_title, u.role,
+       p.id as participant_id, p.cycle_id, p.status, p.current_stage, p.self_submitted_at, p.peer_submitted_at, p.manager_submitted_at, p.skip_level_submitted_at, p.hr_signed_off_at, p.released_at, p.acknowledged_at, p.final_score, p.outcome_tag, p.outcome_note, p.admin_score, p.admin_advice, p.promotion_decision, p.promoted_role, p.promoted_title, p.manager_score, p.manager_advice, p.award, p.created_at, p.updated_at
+       FROM employees e
        LEFT JOIN users u ON u.employee_code = e.employee_code
+       LEFT JOIN review_participants p ON p.employee_id = e.employee_id AND p.cycle_id = ?
       ${where}
       ORDER BY e.department ASC, e.employee_name ASC`, ...args
   );

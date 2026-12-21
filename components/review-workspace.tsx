@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import useSWR, { useSWRConfig } from "swr";
 import {
   AlertCircle,
@@ -377,6 +378,7 @@ function ManagerReviews({ participants, cycle, busy, run, cycleId, setNotice, re
 /* ── Admin Review Hub ── */
 
 function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId, setCycleId, setNotice, refreshAll }: { cycles: Cycle[]; assessments: Assessment[]; participants: Participant[]; busy: string | null; run: (label: string, fn: () => Promise<void>) => Promise<void>; cycleId: string; setCycleId: (id: string) => void; setNotice: (n: { tone: "success" | "error"; message: string }) => void; refreshAll: () => Promise<void> }) {
+  const router = useRouter();
   const [selectedCycleId, setSelectedCycleId] = useState<string>(cycleId || cycles[0]?.id || "");
   const [searchQuery, setSearchQuery] = useState("");
   const [deptFilter, setDeptFilter] = useState("");
@@ -444,11 +446,17 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
         duration_days: duration === "custom" ? "0" : duration,
       });
 
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || "Failed to create cycle.");
+      }
+
       const newCycleId = res.cycle?.id;
       setNewCycleOpen(false);
       setNewCycleForm({ name: "", duration: "90", startDate: "", endDate: "", status: "Draft" });
 
       await refreshAll();
+      await router.refresh();
 
       if (newCycleId) {
         setSelectedCycleId(newCycleId);

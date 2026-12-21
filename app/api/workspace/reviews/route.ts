@@ -1,10 +1,12 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
+
+export const dynamic = 'force-dynamic';
 import { getDb } from "@/lib/db/client";
 import { requireApiUser } from "@/lib/auth/api-guard";
 import { getDataScope, employeeScopeSql } from "@/lib/auth/scope";
 import { writeAudit, toJson, parseJson } from "@/lib/reviews/service";
-import { ensureReviewsReady, listTemplates, createTemplate, getCycleConfig, saveCycleConfig, syncParticipants, listParticipants, listEntries, upsertEntry, markStageSubmitted, reopenParticipant, reassignManager, setFinalScore, releaseParticipant, acknowledgeParticipant, setOutcome, listAudit, getParticipant } from "@/lib/reviews/repo";
+import { ensureReviewsReady, listTemplates, createTemplate, getCycleConfig, saveCycleConfig, syncParticipants, listParticipants, listEntries, upsertEntry, markStageSubmitted, reopenParticipant, reassignManager, setFinalScore, releaseParticipant, acknowledgeParticipant, setOutcome, listAudit, getParticipant, seedDefaultScores } from "@/lib/reviews/repo";
 import { assertReason, clampScore, getConfigFromRow, nowIso } from "@/lib/reviews/service";
 
 function err(message: string, status = 400) { return NextResponse.json({ error: message }, { status }); }
@@ -32,6 +34,8 @@ export async function GET(request: NextRequest) {
 
     if (action === "participants") {
       if (!cycleId) return err("cycle_id is required");
+      // Seed default scores for all employees in this cycle (idempotent)
+      await seedDefaultScores(db, cycleId);
       // managers/employees scoped to their own records; HR/admin wide
       const participants = await listParticipants(db, cycleId, scope);
       const config = await getCycleConfig(db, cycleId);
