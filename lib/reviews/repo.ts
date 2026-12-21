@@ -55,6 +55,8 @@ export function mapParticipant(row: DbRow): ReviewParticipant {
     promoted_title: asText(row.promoted_title),
     manager_score: asNum(row.manager_score),
     manager_advice: asText(row.manager_advice),
+    role: asText(row.role),
+    award: asText(row.award) ?? 'none',
     created_at: asText(row.created_at),
     updated_at: asText(row.updated_at),
   };
@@ -142,13 +144,14 @@ export async function listParticipants(db: Database, cycleId: string, scope?: { 
     args.push(...scope.employeeIds);
   }
   const rows = await db.all<DbRow[]>(
-    `SELECT p.*, e.employee_name, e.employee_code, e.department, e.manager_employee_id, e.email as employee_email, e.job_title
+    `SELECT p.*, e.employee_name, e.employee_code, e.department, e.manager_employee_id, e.email as employee_email, e.job_title, u.role
        FROM review_participants p
        LEFT JOIN employees e ON e.employee_id = p.employee_id
+       LEFT JOIN users u ON u.employee_code = e.employee_code
       ${where}
       ORDER BY e.department ASC, e.employee_name ASC`, ...args
   );
-  return rows.map((r) => ({ ...mapParticipant(r), employee_email: asText(r.employee_email), job_title: asText(r.job_title) }));
+  return rows.map((r) => ({ ...mapParticipant(r), employee_email: asText(r.employee_email), job_title: asText(r.job_title), role: asText(r.role) }));
 }
 
 export async function getParticipant(db: Database, participantId: string) {

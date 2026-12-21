@@ -346,6 +346,7 @@ export async function POST(request: NextRequest) {
       const promotionDecision = String(body.promotion_decision || "keep_current");
       const promotedRole = String(body.promoted_role || "").trim() || null;
       const promotedTitle = String(body.promoted_title || "").trim() || null;
+      const award = String(body.award || "none");
 
       if (!participantId) return err("participant_id is required");
       if (adminScore === null || adminScore < 1 || adminScore > 100 || !Number.isInteger(adminScore)) {
@@ -360,6 +361,9 @@ export async function POST(request: NextRequest) {
       if (promotionDecision === "promote" && (!promotedRole || !promotedTitle)) {
         return err("Role and title are required when promoting.");
       }
+      if (!["none", "employee_of_the_month", "employee_of_the_year"].includes(award)) {
+        return err("Invalid award.");
+      }
 
       const participant = await getParticipant(db, participantId);
       if (!participant) return err("Participant not found", 404);
@@ -368,9 +372,10 @@ export async function POST(request: NextRequest) {
         `UPDATE review_participants
           SET admin_score = ?, admin_advice = ?, promotion_decision = ?,
               promoted_role = ?, promoted_title = ?,
+              award = ?,
               updated_at = CURRENT_TIMESTAMP
           WHERE id = ?`,
-        adminScore, adminAdvice, promotionDecision, promotedRole, promotedTitle, participantId
+        adminScore, adminAdvice, promotionDecision, promotedRole, promotedTitle, award, participantId
       );
 
       // If promoting, update the employee's role and title

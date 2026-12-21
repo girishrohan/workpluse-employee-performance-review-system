@@ -59,6 +59,7 @@ export async function ensureReviewGovernanceSchema(db: Database): Promise<void> 
       promotion_decision TEXT,
       promoted_role TEXT,
       promoted_title TEXT,
+      award TEXT DEFAULT 'none',
       manager_score REAL,
       manager_advice TEXT,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -78,6 +79,7 @@ export async function ensureReviewGovernanceSchema(db: Database): Promise<void> 
     if (!pNames.has("promotion_decision")) await db.run("ALTER TABLE review_participants ADD COLUMN promotion_decision TEXT");
     if (!pNames.has("promoted_role")) await db.run("ALTER TABLE review_participants ADD COLUMN promoted_role TEXT");
     if (!pNames.has("promoted_title")) await db.run("ALTER TABLE review_participants ADD COLUMN promoted_title TEXT");
+    if (!pNames.has("award")) await db.run("ALTER TABLE review_participants ADD COLUMN award TEXT DEFAULT 'none'");
   } catch (e) {
     console.error("[Reviews] review_participants migration notice:", e);
   }

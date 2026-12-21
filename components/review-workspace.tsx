@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Star,
+  Trophy,
   UserRound,
   Users,
   X,
@@ -36,6 +37,7 @@ type Participant = {
   status: string; current_stage: string; self_submitted_at: string|null; peer_submitted_at: string|null; manager_submitted_at: string|null; skip_level_submitted_at: string|null; hr_signed_off_at: string|null; released_at: string|null; acknowledged_at: string|null;
   final_score: number|null; outcome_tag: string; outcome_note: string|null;
   admin_score: number|null; admin_advice: string|null; promotion_decision: string|null; promoted_role: string|null; promoted_title: string|null;
+  award: string|null; role: string|null;
   manager_score: number|null; manager_advice: string|null;
 };
 
@@ -122,6 +124,7 @@ export function ReviewWorkspace({
     return <AdminReviewView cycles={cycles} assessments={assessments} participants={participants} busy={busy} run={run} cycleId={cycleId} setNotice={setNotice} refreshAll={refreshAll} />;
   }
 
+  // Non-admin read-only view of own review
   return (
     <div className="stack-gap">
       {notice && <div className={`inline-notice inline-notice-${notice.tone}`} role={notice.tone === "error" ? "alert" : "status"}>{notice.tone === "success" ? <Check size={16}/> : <AlertCircle size={16}/>}<span>{notice.message}</span><button type="button" className="icon-button" onClick={() => setNotice(null)} aria-label="Dismiss">x</button></div>}
@@ -244,6 +247,12 @@ function EmployeeReviews({ participant, cycle, config, busy, run, selected, setS
                   <p>{p.admin_advice}</p>
                 </div>
               )}
+              {p.award && p.award !== "none" && (
+                <div className="review-step-field">
+                  <span className="review-step-label">Recognition award</span>
+                  <p>{formatAward(p.award)}</p>
+                </div>
+              )}
               {p.promotion_decision && p.promotion_decision !== "keep_current" && (
                 <div className="review-step-field">
                   <span className="review-step-label">Promotion decision</span>
@@ -277,6 +286,40 @@ function formatPromotionDecision(d: string): string {
     case "needs_coaching": return "Needs coaching";
     default: return d;
   }
+}
+
+function formatAward(a: string): string {
+  switch (a) {
+    case "employee_of_the_month": return "Employee of the Month";
+    case "employee_of_the_year": return "Employee of the Year";
+    default: return a;
+  }
+}
+
+function awardBadge(award: string | null): React.ReactNode {
+  if (!award || award === "none") return null;
+  const color = award === "employee_of_the_year" ? "#b3402e" : award === "employee_of_the_month" ? "#1f7a55" : "#667085";
+  const label = award === "employee_of_the_year" ? "Employee of the Year" : award === "employee_of_the_month" ? "Employee of the Month" : award;
+  return (
+    <span style={{
+      display: "inline-flex",
+      alignItems: "center",
+      gap: 6,
+      padding: "2px 8px",
+      borderRadius: 20,
+      border: "1px solid",
+      borderColor: color,
+      background: color === "#b3402e" ? "#fdf3f2" : color === "#1f7a55" ? "#f0f8f4" : "#f3f5f8",
+      color,
+      fontSize: 11,
+      fontWeight: 600,
+      textTransform: "uppercase",
+      letterSpacing: "0.3px",
+    }}>
+      <Trophy size={12} />
+      {label}
+    </span>
+  );
 }
 
 function ManagerReviews({ participants, cycleId, cycle, config, busy, run, refreshAll, tab, setTab, selected, setSelected }: any) {
@@ -325,6 +368,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
   const [searchQuery, setSearchQuery] = useState("");
   const [deptFilter, setDeptFilter] = useState("");
   const [roleFilter, setRoleFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [reviewing, setReviewing] = useState<Participant | null>(null);
   const [drawerBusy, setDrawerBusy] = useState(false);
   const [drawerData, setDrawerData] = useState<{ tasks: any; attendance: any } | null>(null);
@@ -334,14 +378,16 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
   const [promotionDecision, setPromotionDecision] = useState<"promote" | "keep_current" | "needs_coaching">("keep_current");
   const [promotedRole, setPromotedRole] = useState("");
   const [promotedTitle, setPromotedTitle] = useState("");
+  const [award, setAward] = useState<"none" | "employee_of_the_month" | "employee_of_the_year">("none");
 
   const activeCycle = cycles.find((c: any) => c.id === selectedCycleId) || cycles[0];
   const cycleParticipants = participants.filter((p: any) => p.cycle_id === (activeCycle?.id || ""));
   const filteredParticipants = cycleParticipants.filter((p: any) => {
     const matchesSearch = p.employee_name.toLowerCase().includes(searchQuery.toLowerCase()) || p.employee_code.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesDept = !deptFilter || p.department === deptFilter;
-    const matchesRole = !roleFilter || (p.job_title || "").toLowerCase().includes(roleFilter.toLowerCase());
-    return matchesSearch && matchesDept && matchesRole;
+    const matchesRole = !roleFilter || (p.role || "").toLowerCase() === roleFilter.toLowerCase();
+    const matchesStatus = !statusFilter || (p.admin_score ? "reviewed" : "pending") === statusFilter;
+    return matchesSearch && matchesDept && matchesRole && matchesStatus;
   });
 
   const departments = Array.from(new Set(participants.map((p: any) => p.department))).sort();
@@ -370,6 +416,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
     setPromotionDecision((p.promotion_decision as "promote" | "keep_current" | "needs_coaching") || "keep_current");
     setPromotedRole(p.promoted_role || "");
     setPromotedTitle(p.promoted_title || "");
+    setAward((p.award as "none" | "employee_of_the_month" | "employee_of_the_year") || "none");
     await fetchDrawerData(p);
   }
 
@@ -385,6 +432,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
         promotion_decision: promotionDecision,
         promoted_role: promotedRole,
         promoted_title: promotedTitle,
+        award,
       });
       setReviewing(null);
       setAdminScore(null);
@@ -392,6 +440,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
       setPromotionDecision("keep_current");
       setPromotedRole("");
       setPromotedTitle("");
+      setAward("none");
       setDrawerData(null);
       await refreshAll();
       setNotice({ tone: "success", message: "Review saved." });
@@ -479,7 +528,8 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
             </div>
           </div>
 
-          <div className="admin-review-filters" style={{ padding: "0 20px 12px" }}>
+          {/* Clean horizontal filter bar */}
+          <div className="filter-bar" style={{ padding: "0 20px 12px" }}>
             <div className="filter-group">
               <label className="filter-label">Search</label>
               <input
@@ -502,15 +552,15 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
               <label className="filter-label">Role</label>
               <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
                 <option value="">All roles</option>
-                <option value="Employee">Employee</option>
-                <option value="Manager">Manager</option>
-                <option value="HR">HR</option>
-                <option value="Admin">Admin</option>
+                <option value="employee">Employee</option>
+                <option value="manager">Manager</option>
+                <option value="hr">HR</option>
+                <option value="admin">Admin</option>
               </select>
             </div>
             <div className="filter-group">
               <label className="filter-label">Status</label>
-              <select value={reviewing ? "" : ""} onChange={(e) => {}}>
+              <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                 <option value="">All statuses</option>
                 <option value="pending">Pending Review</option>
                 <option value="reviewed">Reviewed</option>
@@ -547,9 +597,10 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                           <small>{p.employee_code}</small>
                         </span>
                       </div>
+                      {awardBadge(p.award)}
                     </td>
                     <td data-label="Department">{p.department}</td>
-                    <td data-label="Role">{p.job_title || "—"}</td>
+                    <td data-label="Role">{p.role || p.job_title || "—"}</td>
                     <td data-label="Status">
                       <span className={`status-pill ${p.admin_score ? "status-active" : "status-pending"}`}>
                         <i />{p.admin_score ? "Reviewed" : "Pending"}
@@ -594,7 +645,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
             <div className="panel-toolbar">
               <div>
                 <h2 id="review-drawer-title">Review {reviewing.employee_name}</h2>
-                <p>{reviewing.employee_name} · {reviewing.employee_code} · {reviewing.department} · {reviewing.job_title || "—"}</p>
+                <p>{reviewing.employee_name} · {reviewing.employee_code} · {reviewing.department} · {reviewing.role || reviewing.job_title || "—"}</p>
               </div>
               <button
                 type="button"
@@ -694,7 +745,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
 
               {/* Admin Final Score */}
               <label className="field field-wide">
-                <span>Admin Final Score (1–100)</span>
+                <span>Final Score (1–100)</span>
                 <input
                   type="number"
                   min="1"
@@ -706,15 +757,15 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                 />
               </label>
 
-              {/* Improvement Advice */}
+              {/* Growth Advice */}
               <label className="field field-wide">
-                <span>Improvement Advice</span>
+                <span>Growth Advice</span>
                 <textarea
                   value={adminAdvice}
                   rows={4}
                   required
                   onChange={(e) => setAdminAdvice(e.target.value)}
-                  placeholder="Provide constructive feedback to help this employee grow for the organization..."
+                  placeholder="Provide constructive feedback on where to improve..."
                 ></textarea>
               </label>
 
@@ -740,14 +791,6 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
               {promotionDecision === "promote" && (
                 <>
                   <label className="field field-wide">
-                    <span>New Role</span>
-                    <input
-                      value={promotedRole}
-                      onChange={(e) => setPromotedRole(e.target.value)}
-                      placeholder="e.g. Senior Engineer"
-                    />
-                  </label>
-                  <label className="field field-wide">
                     <span>New Title</span>
                     <input
                       value={promotedTitle}
@@ -757,6 +800,19 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                   </label>
                 </>
               )}
+
+              {/* Recognition Award */}
+              <label className="field field-wide">
+                <span>Recognition Award</span>
+                <select
+                  value={award}
+                  onChange={(e) => setAward(e.target.value as "none" | "employee_of_the_month" | "employee_of_the_year")}
+                >
+                  <option value="none">None</option>
+                  <option value="employee_of_the_month">Employee of the Month</option>
+                  <option value="employee_of_the_year">Employee of the Year</option>
+                </select>
+              </label>
 
               <div className="form-actions" style={{ marginTop: 4 }}>
                 <button

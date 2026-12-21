@@ -2028,3 +2028,132 @@ th, td { white-space: normal; }
   background: var(--rose-pale);
 }
 
+/* Employee attendance - simple tabs and sign-in */
+.employee-signin {
+  margin-bottom: 20px;
+}
+.employee-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.emp-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: #6b7280;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+.emp-tab:hover {
+  background: var(--canvas);
+  color: var(--teal-dark);
+  border-color: var(--teal-dark);
+}
+.emp-tab-active {
+  background: var(--teal-dark);
+  color: #fff;
+  border-color: var(--teal-dark);
+}
+.emp-attendance-panel {
+  margin-top: 0;
+}
+
+/* Admin Review Hub - horizontal filter bar */
+.filter-bar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 0;
+}
+.filter-bar .filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 150px;
+}
+.filter-bar .filter-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: #6b7280;
+}
+.filter-bar input,
+.filter-bar select {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 11px;
+}
+.filter-bar input:focus,
+.filter-bar select:focus {
+  border-color: var(--teal-dark);
+  outline: none;
+}
+
+/* Cycle card selected state */
+.cycle-card-selected {
+  border-color: var(--teal-dark);
+  background: var(--teal-pale);
+}
+
+/* Review drawer - clean, focused layout */
+.review-drawer {
+  width: min(100%, 620px);
+  max-height: calc(100vh - 40px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 24px 60px rgba(16, 42, 67, 0.18);
+  overflow: hidden;
+}
+.review-drawer .panel-toolbar {
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+.review-drawer form {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-height: calc(100vh - 120px);
+  overflow-y: auto;
+}
+.review-drawer-section {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+  background: #fbfcfd;
+}
+.review-drawer-section h3 {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--ink);
+}
+.review-drawer-section .form-actions {
+  grid-column: auto;
+  padding-top: 0;
+  border-top: 1px solid var(--line-strong);
+  margin-top: 4px;
+  padding-top: 12px;
+}
+

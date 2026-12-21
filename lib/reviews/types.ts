@@ -63,6 +63,8 @@ export interface ReviewParticipant {
   promoted_title: string | null;
   manager_score: number | null;
   manager_advice: string | null;
+  role: string | null;
+  award: string | null;
   created_at: string | null;
   updated_at: string | null;
   employee_email?: string | null;
