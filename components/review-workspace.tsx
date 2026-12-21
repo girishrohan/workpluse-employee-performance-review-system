@@ -388,9 +388,15 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
   const [newCycleForm, setNewCycleForm] = useState<{ name: string; duration: "90" | "120" | "custom"; startDate: string; endDate: string; status: "Draft" | "Active" }>({ name: "", duration: "90", startDate: "", endDate: "", status: "Draft" });
   const [creatingCycle, setCreatingCycle] = useState(false);
 
+  // Pagination state
+  const [pageSize, setPageSize] = useState<25 | 50 | "all">(25);
+  const [page, setPage] = useState(1);
+
   const activeCycle = cycles.find((c: any) => c.id === selectedCycleId) || cycles[0];
-  const cycleParticipants = participants.filter((p: any) => p.cycle_id === (activeCycle?.id || ""));
-  const filteredParticipants = cycleParticipants.filter((p: any) => {
+
+  // All participants are already scoped by cycle via LEFT JOIN in listParticipants API
+  // (employees without a participant row still appear with NULL participant fields)
+  const filteredParticipants = participants.filter((p: any) => {
     const matchesSearch = p.employee_name.toLowerCase().includes(searchQuery.toLowerCase()) || p.employee_code.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesDept = !deptFilter || p.department === deptFilter;
     const matchesRole = !roleFilter || (p.role || "").toLowerCase() === roleFilter.toLowerCase();
@@ -402,6 +408,11 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
 
   const [editing, setEditing] = useState<Record<string, { score: number | null; advice: string; promotion: "promote" | "keep_current" | "needs_coaching"; promotedTitle: string; award: string } | undefined>>({});
   const [saving, setSaving] = useState<Record<string, boolean>>({});
+
+  // Paginated view
+  const endIndex = pageSize === "all" ? filteredParticipants.length : page * pageSize;
+  const startIndex = pageSize === "all" ? 0 : (page - 1) * pageSize;
+  const paginatedParticipants = filteredParticipants.slice(startIndex, endIndex);
 
   async function submitAdminReview(p: Participant) {
     const values = editing[p.id];
@@ -520,6 +531,9 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(340px, 1fr))", gap: 12, padding: "0 20px 20px" }}>
           {cycles.length ? cycles.map((cycle: Cycle) => {
+            const cycleDays = cycle.starts_on && cycle.ends_on
+              ? Math.round((new Date(cycle.ends_on).getTime() - new Date(cycle.starts_on).getTime()) / 86400000)
+              : 0;
             const count = assessments.filter((a: Assessment) => a.cycle_id === cycle.id).length;
             const isSelected = cycle.id === selectedCycleId;
             return (
@@ -541,7 +555,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                     <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 2 }}>
                       {cycle.starts_on && cycle.ends_on ? `${fmt(cycle.starts_on)} — ${fmt(cycle.ends_on)}` : "Date range not set"}
                     </div>
-                    <div style={{ fontSize: 11, color: "#667085", marginTop: 4 }}>{cycle.duration_days}-day cycle · {cycle.status}</div>
+                    <div style={{ fontSize: 11, color: "#667085", marginTop: 4 }}>{cycleDays}-day cycle · {cycle.status}</div>
                   </div>
                   <span className={`status-pill ${cycle.status === "Active" ? "status-active" : cycle.status === "Completed" ? "status-muted" : "status-pending"}`}>
                     <i />{cycle.status}
@@ -612,6 +626,17 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                 <option value="reviewed">Reviewed</option>
               </select>
             </div>
+            <div className="filter-group page-size">
+              <label className="filter-label">Page size</label>
+              <select value={pageSize} onChange={(e) => {
+                setPageSize(e.target.value as 25 | 50 | "all");
+                setPage(1);
+              }}>
+                <option value={25}>25 per page</option>
+                <option value={50}>50 per page</option>
+                <option value="all">All ({filteredParticipants.length})</option>
+              </select>
+            </div>
           </div>
 
           <div className="table-wrap" style={{ padding: "0 20px 20px" }}>
@@ -619,18 +644,14 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
               <thead>
                 <tr>
                   <th>Employee</th>
-                  <th>Department</th>
-                  <th>Role</th>
                   <th>Score (0–100)</th>
-                  <th>Feedback / Advice</th>
-                  <th>Promotion</th>
-                  <th>Award</th>
-                  <th>Status</th>
+                  <th>Advice</th>
+                  <th>Promotion / Award</th>
                   <th>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredParticipants.length ? filteredParticipants.map((p: any) => {
+                {paginatedParticipants.length ? paginatedParticipants.map((p: any) => {
                   const edit = editing[p.id];
                   return (
                     <tr key={p.id}>
@@ -646,8 +667,6 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                         </div>
                         {awardBadge(p.award)}
                       </td>
-                      <td data-label="Department">{p.department}</td>
-                      <td data-label="Role">{p.role || p.job_title || "—"}</td>
                       <td data-label="Score">
                         {edit ? (
                           <input
@@ -669,28 +688,28 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                           )
                         )}
                       </td>
-                      <td data-label="Feedback">
+                      <td data-label="Advice">
                         {edit ? (
-                          <textarea
+                          <input
+                            type="text"
                             value={edit.advice}
-                            rows={2}
                             onChange={(e) => {
                               setEditing((prev) => ({ ...prev, [p.id]: { ...prev[p.id]!, advice: e.target.value } }));
                             }}
-                            placeholder="Growth advice…"
+                            placeholder="Short advice…"
                             className="note-input"
                           />
                         ) : (
                           p.admin_advice ? (
-                            <span style={{ fontSize: 11, color: "#17324d", maxWidth: 200, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.admin_advice}</span>
+                            <span style={{ fontSize: 11, color: "#17324d", maxWidth: 220, display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.admin_advice}</span>
                           ) : (
-                            <span style={{ fontSize: 11, color: "#9aa7b0" }}>No feedback</span>
+                            <span style={{ color: "#9aa7b0", fontSize: 11 }}>No advice</span>
                           )
                         )}
                       </td>
-                      <td data-label="Promotion">
+                      <td data-label="Promotion / Award">
                         {edit ? (
-                          <>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                             <select
                               value={edit.promotion}
                               onChange={(e) => {
@@ -724,42 +743,36 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                                 className="title-input"
                               />
                             )}
-                          </>
+                            <select
+                              value={edit.award}
+                              onChange={(e) => {
+                                const val = e.target.value as "none" | "employee_of_the_month" | "employee_of_the_year" | "manager_of_the_month" | "manager_of_the_year";
+                                setEditing((prev) => {
+                                  const cur = prev[p.id]!;
+                                  return { ...prev, [p.id]: { ...cur, award: val } };
+                                });
+                              }}
+                              className="award-select"
+                            >
+                              <option value="none">None</option>
+                              <option value="employee_of_the_month">Employee of the Month</option>
+                              <option value="employee_of_the_year">Employee of the Year</option>
+                              <option value="manager_of_the_month">Manager of the Month</option>
+                              <option value="manager_of_the_year">Manager of the Year</option>
+                            </select>
+                          </div>
                         ) : (
-                          p.promotion_decision && p.promotion_decision !== "keep_current" ? (
-                            <span style={{ fontSize: 11, color: "#17324d" }}>{formatPromotionDecision(p.promotion_decision) + (p.promoted_role ? ` → ${p.promoted_role}` : "")}</span>
-                          ) : (
-                            <span style={{ color: "#9aa7b0", fontSize: 11 }}>—</span>
-                          )
+                          <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 11 }}>
+                            {p.promotion_decision && p.promotion_decision !== "keep_current" ? (
+                              <span style={{ color: "#17324d" }}>{formatPromotionDecision(p.promotion_decision) + (p.promoted_role ? ` → ${p.promoted_role}` : "")}</span>
+                            ) : (
+                              <span style={{ color: "#9aa7b0" }}>—</span>
+                            )}
+                            {p.award && p.award !== "none" ? (
+                              <span style={{ color: "#17324d", marginTop: 2 }}>{formatAward(p.award)}</span>
+                            ) : null}
+                          </div>
                         )}
-                      </td>
-                      <td data-label="Award">
-                        {edit ? (
-                          <select
-                            value={edit.award}
-                            onChange={(e) => {
-                              const val = e.target.value as "none" | "employee_of_the_month" | "employee_of_the_year" | "manager_of_the_month" | "manager_of_the_year";
-                              setEditing((prev) => {
-                                const cur = prev[p.id]!;
-                                return { ...prev, [p.id]: { ...cur, award: val } };
-                              });
-                            }}
-                            className="award-select"
-                          >
-                            <option value="none">None</option>
-                            <option value="employee_of_the_month">Employee of the Month</option>
-                            <option value="employee_of_the_year">Employee of the Year</option>
-                            <option value="manager_of_the_month">Manager of the Month</option>
-                            <option value="manager_of_the_year">Manager of the Year</option>
-                          </select>
-                        ) : (
-                          awardBadge(p.award) || <span style={{ color: "#9aa7b0", fontSize: 11 }}>—</span>
-                        )}
-                      </td>
-                      <td data-label="Status">
-                        <span className={`status-pill ${p.admin_score ? "status-active" : "status-pending"}`}>
-                          <i />{p.admin_score ? "Reviewed" : "Pending"}
-                        </span>
                       </td>
                       <td data-label="Action">
                         {edit ? (
@@ -795,7 +808,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                   );
                 }) : (
                   <tr>
-                    <td colSpan={9}>
+                    <td colSpan={5}>
                       <div className="empty-state" style={{ textAlign: "center", padding: 20 }}>
                         <h3>No people found</h3>
                         <p>No employees match your search and filters.</p>
@@ -808,7 +821,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
           </div>
         </section>
       )}
-      
+
       {/* Create Cycle Modal */}
       {newCycleOpen && (
         <div className="confirm-backdrop" onClick={() => setNewCycleOpen(false)}>
@@ -926,6 +939,6 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
           </div>
         </div>
       )}
-      </div>
+    </div>
   );
 }

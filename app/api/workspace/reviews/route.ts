@@ -237,12 +237,12 @@ export async function POST(request: NextRequest) {
         id, name, starts_on, ends_on, status, cycle_type, duration_days, nowIso()
       );
 
-      // Auto-sync participants for the new cycle
-      try {
-        await syncParticipants(db, id, { id: auth.session.userId, role: auth.session.role });
-      } catch (e) {
-        console.error("[Reviews] Participant sync for new cycle failed:", e);
-      }
+      // Auto-sync participants for the new cycle (seeds default scores)
+      const syncResult = await syncParticipants(db, id, { id: auth.session.userId, role: auth.session.role })
+        .catch((e) => {
+          console.error("[Reviews] Participant sync for new cycle failed:", e);
+          return { created: 0 };
+        });
 
       await writeAudit(db, {
         entity_type: "cycle",
@@ -257,7 +257,7 @@ export async function POST(request: NextRequest) {
         reason: null,
       });
 
-      return NextResponse.json({ ok: true, cycle: { id, name, starts_on, ends_on, status, cycle_type, duration_days } });
+      return NextResponse.json({ ok: true, cycle: { id, name, starts_on, ends_on, status, cycle_type, duration_days }, rosterCount: syncResult.created });
     }
 
     if (action === "submit-entry") {
