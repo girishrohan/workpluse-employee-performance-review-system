@@ -406,6 +406,76 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
+    if (action === "submit-manager-review") {
+      if (auth.session.role !== "manager") return err("Forbidden", 403);
+      const participantId = String(body.participant_id || "");
+      const workQuality = body.work_quality === null || body.work_quality === undefined || body.work_quality === "" ? null : Number(body.work_quality);
+      const taskDelivery = body.task_delivery === null || body.task_delivery === undefined || body.task_delivery === "" ? null : Number(body.task_delivery);
+      const note = String(body.note || "").trim();
+
+      if (!participantId) return err("participant_id is required");
+      if (workQuality === null || workQuality < 1 || workQuality > 5 || !Number.isInteger(workQuality)) {
+        return err("Work quality must be an integer between 1 and 5.");
+      }
+      if (taskDelivery === null || taskDelivery < 1 || taskDelivery > 5 || !Number.isInteger(taskDelivery)) {
+        return err("Task delivery must be an integer between 1 and 5.");
+      }
+      if (!note) {
+        return err("A short note is required.");
+      }
+
+      const participant = await getParticipant(db, participantId);
+      if (!participant) return err("Participant not found", 404);
+
+      // Manager can only review employees in their own department scope
+      if (!scope.isWide && !scope.employeeIds.includes(participant.employee_id)) {
+        return err("Forbidden: you can only review employees in your own department.", 403);
+      }
+
+      // Average the two ratings into a single 1-5 score, then store via submit-entry path
+      const rating = Math.round(((workQuality + taskDelivery) / 2) * 10) / 10;
+      const comment = `Work Quality: ${workQuality}/5\nTask Delivery: ${taskDelivery}/5\n\n${note}`;
+
+      const config = await getCycleConfig(db, participant.cycle_id);
+      const template = config.template_id ? await db.get<any>("SELECT * FROM review_templates WHERE id=?", config.template_id) : null;
+      const scaleMax = template?.rating_scale_max ? Number(template.rating_scale_max) : 5;
+
+      await upsertEntry(db, {
+        participantId: participant.id,
+        cycleId: participant.cycle_id,
+        employeeId: participant.employee_id,
+        authorUserId: actor.id,
+        authorRole: actor.role,
+        stage: "manager",
+        rating,
+        comment,
+        responses: { work_quality: workQuality, task_delivery: taskDelivery },
+        submit: true,
+      });
+      await markStageSubmitted(db, participant.id, "manager");
+      // Set provisional final score from manager rating if none exists
+      const current = await db.get<any>("SELECT final_score FROM review_participants WHERE id=?", participant.id);
+      if (current && current.final_score == null) {
+        const scaled = Math.round((rating / scaleMax) * 1000) / 10;
+        await db.run("UPDATE review_participants SET final_score=?, updated_at=? WHERE id=?", scaled, new Date().toISOString(), participant.id);
+      }
+
+      await writeAudit(db, {
+        entity_type: "participant",
+        entity_id: participant.id,
+        cycle_id: participant.cycle_id,
+        participant_id: participant.id,
+        actor_user_id: actor.id,
+        actor_role: actor.role,
+        action: "manager_review_submitted",
+        old_value: null,
+        new_value: toJson({ work_quality: workQuality, task_delivery: taskDelivery, note }),
+        reason: null,
+      });
+
+      return NextResponse.json({ ok: true });
+    }
+
     return err("Unknown action", 400);
   } catch (e: any) {
     console.error("reviews POST error", e);
