@@ -162,6 +162,24 @@ function formatMinutes(totalMinutes: number): string {
   return `${h}h ${m}m`;
 }
 
+/**
+ * Derive the shift-compliance flag for a completed attendance record.
+ * A full shift is >= 8 hours. Below 8 hours is flagged as "Early Leave" when
+ * the employee checked out before shift end, otherwise "Short Shift".
+ */
+function computeShiftFlag(checkOutTime: string | null, workingHours: number | null): string | null {
+  if (workingHours == null) return null;
+  const shiftEndMin = shiftEndMinutes();
+  if (workingHours < 8) {
+    if (checkOutTime) {
+      const co = timeToMinutes(checkOutTime);
+      if (co != null && co < shiftEndMin) return 'Early Leave';
+    }
+    return 'Short Shift';
+  }
+  return null;
+}
+
 function asText(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   const text = String(value).trim();
@@ -254,6 +272,7 @@ type AttendanceRow = {
   check_out_at: string | null;
   check_out_time: string | null;
   working_hours: number | null;
+  shift_flag: string | null;
   status: string;
   verification_method: string | null;
   face_confidence: number | null;
@@ -290,6 +309,8 @@ function mapAttendance(row: AttendanceRow): AttendanceRecord {
     workingHours = Number(row.working_hours);
   }
 
+  const shiftFlag = row.shift_flag != null ? String(row.shift_flag) : computeShiftFlag(row.check_out_time, workingHours);
+
   return {
     id: row.attendance_id,
     employeeId: normalizeId(row.employee_id),
@@ -302,6 +323,7 @@ function mapAttendance(row: AttendanceRow): AttendanceRecord {
     checkOutAt: asText(row.check_out_at),
     checkOutTime: asText(row.check_out_time),
     workingHours,
+    shiftFlag,
     status: row.status as AttendanceStatus,
     verificationMethod: row.verification_method ?? 'face-cam',
     faceConfidence: row.face_confidence === null ? null : Number(row.face_confidence),
@@ -493,14 +515,16 @@ export async function checkOut(
   if (checkInMinutes != null) {
     workingHours = Math.round(((now.minutes - checkInMinutes) / 60) * 100) / 100;
   }
+  const shiftFlag = computeShiftFlag(now.time, workingHours);
 
   await db.run(
     `UPDATE attendance
-       SET check_out_at = ?, check_out_time = ?, working_hours = ?, updated_at = ?
+       SET check_out_at = ?, check_out_time = ?, working_hours = ?, shift_flag = ?, updated_at = ?
      WHERE user_id = ? AND work_date = ?`,
     `${now.date}T${now.time}:00`,
     now.time,
     workingHours,
+    shiftFlag,
     new Date().toISOString(),
     identity.userId,
     now.date

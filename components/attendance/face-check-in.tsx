@@ -11,6 +11,7 @@ import {
   ScanFace,
   ShieldCheck,
   Sparkles,
+  Timer,
   TriangleAlert,
 } from "lucide-react";
 import type { FaceDetector as FaceDetectorTask } from "@mediapipe/tasks-vision";
@@ -42,6 +43,13 @@ function formatShiftLabel(start: string, end: string): string {
     return date.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
   };
   return `${to12(start)} – ${to12(end)}`;
+}
+
+function formatHMS(totalSeconds: number): string {
+  const h = Math.floor(totalSeconds / 3600);
+  const m = Math.floor((totalSeconds % 3600) / 60);
+  const s = totalSeconds % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 function minutesLate(checkInTime: string, shiftStart: string, graceMinutes: number): number {
@@ -80,6 +88,8 @@ export function FaceCheckIn({
   const [error, setError] = useState<string | null>(null);
   const [savedRecord, setSavedRecord] = useState<AttendanceRecord | null>(todayRecord);
   const [clock, setClock] = useState<string>("");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const checkInAtRef = useRef<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -95,12 +105,31 @@ export function FaceCheckIn({
   const isCheckedOut = !!savedRecord && !!savedRecord.checkOutAt;
   const showVerified = phase === "verified" && savedRecord;
 
-  // Live clock
+  // Keep the ref in sync with the persisted check-in timestamp so the live
+  // timer can be reconstructed from the DB on refresh / after reconnect.
   useEffect(() => {
-    const timer = setInterval(() => setClock(formatTime12(new Date())), 1000);
+    checkInAtRef.current = savedRecord?.checkInAt ?? null;
+  }, [savedRecord]);
+
+  // Live clock + elapsed session timer. The timer counts up from the DB
+  // check-in timestamp (checkInAt) so it continues correctly across refreshes.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setClock(formatTime12(new Date()));
+      if (isCheckedIn && checkInAtRef.current) {
+        const started = new Date(checkInAtRef.current).getTime();
+        setElapsedSeconds(Math.max(0, Math.floor((Date.now() - started) / 1000)));
+      } else if (!isCheckedIn) {
+        setElapsedSeconds(0);
+      }
+    }, 1000);
     setClock(formatTime12(new Date()));
+    if (isCheckedIn && checkInAtRef.current) {
+      const started = new Date(checkInAtRef.current).getTime();
+      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - started) / 1000)));
+    }
     return () => clearInterval(timer);
-  }, []);
+  }, [isCheckedIn]);
 
   const stopCamera = useCallback(() => {
     scanningRef.current = false;
@@ -361,6 +390,18 @@ export function FaceCheckIn({
             <Clock size={14} aria-hidden="true" />
             {clock}
           </span>
+          {isCheckedIn && (
+            <span className="meta-item">
+              <Timer size={14} aria-hidden="true" />
+              {formatHMS(elapsedSeconds)}
+            </span>
+          )}
+          {isCheckedOut && savedRecord.shiftFlag && (
+            <span className="meta-item shift-flag">
+              {savedRecord.shiftFlag === "Early Leave" ? <TriangleAlert size={13} aria-hidden="true" /> : <Clock size={13} aria-hidden="true" />}
+              {savedRecord.shiftFlag}
+            </span>
+          )}
           <span className="meta-item">
             <ShieldCheck size={14} aria-hidden="true" />
             {shiftLabel}
@@ -415,7 +456,12 @@ export function FaceCheckIn({
                 </svg>
               </span>
               <strong>{isCheckedOut ? "Checked out" : savedRecord.status}</strong>
-              <span>{isCheckedOut ? `at ${savedRecord.checkOutTime}` : `at ${savedRecord.checkInTime}`}</span>
+              <span>
+                {isCheckedOut ? `at ${savedRecord.checkOutTime}` : `at ${savedRecord.checkInTime}`}
+                {isCheckedOut && savedRecord.workingHours != null
+                  ? ` · ${savedRecord.workingHours}h worked${savedRecord.shiftFlag ? ` (${savedRecord.shiftFlag})` : ""}`
+                  : null}
+              </span>
             </div>
           )}
         </div>

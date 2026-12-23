@@ -223,9 +223,9 @@ async function listDepartmentAssignees(
     const rowEmail = normalizeEmail(row.email || row.user_email);
     if (managerEmail && rowEmail && rowEmail === managerEmail) continue;
 
-    // Exclude admin/hr accounts (and super_admin). If linked user is admin/hr, skip.
+    // The assignee picker offers HR and Manager accounts only.
     const role = String(row.user_role ?? '').toLowerCase();
-    if (role === 'admin' || role === 'hr' || role === 'super_admin') continue;
+    if (role !== 'hr' && role !== 'manager') continue;
 
     // Exclude deactivated linked user accounts? The employee directory record may still be active;
     // we allow assignment to the employee record (they may not need login), but prefer active users.
@@ -362,8 +362,8 @@ export async function createTask(
   const db = await getDb();
   await ensureTasksTable(db);
 
-  if (session.role !== 'manager') {
-    return { error: 'Only department managers can assign tasks.', status: 403 };
+  if (!['manager', 'hr'].includes(session.role)) {
+    return { error: 'Only department managers and HR partners can assign tasks.', status: 403 };
   }
 
   const department = await resolveManagerDepartment(db, session);

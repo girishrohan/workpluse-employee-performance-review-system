@@ -6,9 +6,10 @@ import { TASK_STATUSES } from '@/lib/tasks/types';
 /**
  * Department task assignments.
  *
- * RBAC: managers create + see what they assigned; employees see what they were
- * assigned and can update status/notes. Administrators and HR partners are
- * deliberately excluded from this module (403 on every verb).
+ * RBAC: managers and HR partners can create tasks; employees see what they
+ * were assigned and can update status/notes. Administrators are excluded from
+ * creating tasks (403 on POST). The assignee picker offers HR and Manager
+ * accounts only.
  */
 export async function GET(request: NextRequest) {
   const auth = await requireApiUser(['manager', 'employee']);
@@ -36,7 +37,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireApiUser(['manager']);
+  const auth = await requireApiUser(['manager', 'hr']);
   if (auth.response) return auth.response;
 
   try {

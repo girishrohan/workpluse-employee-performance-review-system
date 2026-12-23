@@ -48,6 +48,7 @@ export interface AttendanceRecord {
   checkOutAt: string | null;
   checkOutTime: string | null;
   workingHours: number | null;
+  shiftFlag: string | null;
   status: AttendanceStatus;
   verificationMethod: string;
   faceConfidence: number | null;

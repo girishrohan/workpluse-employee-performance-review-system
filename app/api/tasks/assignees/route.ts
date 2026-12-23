@@ -3,11 +3,11 @@ import { requireApiUser } from '@/lib/auth/api-guard';
 import { getTaskAssignees } from '@/lib/tasks/service';
 
 /**
- * Assignee picker for the "Assign task" form: active employee accounts inside
- * the signed-in manager's own department. Manager only.
+ * Assignee picker for the "Assign task" form: active accounts inside the
+ * signed-in manager's/HR partner's own department. HR and Manager only.
  */
 export async function GET() {
-  const auth = await requireApiUser(['manager']);
+  const auth = await requireApiUser(['manager', 'hr']);
   if (auth.response) return auth.response;
 
   try {
