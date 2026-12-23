@@ -89,6 +89,7 @@ export function FaceCheckIn({
   const [savedRecord, setSavedRecord] = useState<AttendanceRecord | null>(todayRecord);
   const [clock, setClock] = useState<string>("");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [checkoutIntent, setCheckoutIntent] = useState(false);
   const checkInAtRef = useRef<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -110,6 +111,14 @@ export function FaceCheckIn({
   useEffect(() => {
     checkInAtRef.current = savedRecord?.checkInAt ?? null;
   }, [savedRecord]);
+
+  // Reset the check-out intent once the server confirms check-out (checkOutAt
+  // is set), so the next scan is treated as a fresh check-in attempt.
+  useEffect(() => {
+    if (savedRecord?.checkOutAt) {
+      setCheckoutIntent(false);
+    }
+  }, [savedRecord?.checkOutAt]);
 
   // Live clock + elapsed session timer. The timer counts up from the DB
   // check-in timestamp (checkInAt) so it continues correctly across refreshes.
@@ -241,7 +250,7 @@ export function FaceCheckIn({
               const confidence = faces[0]?.categories?.[0]?.score ?? 0.9;
               scanningRef.current = false;
               stopCamera();
-              void submitSession(confidence, isCheckedOut);
+              void submitSession(confidence, checkoutIntent || isCheckedOut);
               return;
             }
           } else {
@@ -260,7 +269,7 @@ export function FaceCheckIn({
     };
 
     rafRef.current = requestAnimationFrame(tick);
-  }, [stopCamera, submitSession, isCheckedOut]);
+  }, [stopCamera, submitSession, isCheckedOut, checkoutIntent]);
 
   const startCamera = useCallback(async () => {
     const token = startTokenRef.current + 1;
@@ -346,7 +355,7 @@ export function FaceCheckIn({
     } finally {
       window.clearTimeout(watchdog);
     }
-  }, [startScanLoop, stopCamera, isCheckedOut]);
+  }, [startScanLoop, stopCamera, isCheckedOut, checkoutIntent]);
 
   const restart = () => {
     startTokenRef.current += 1;
@@ -512,10 +521,23 @@ export function FaceCheckIn({
 
       {/* Action buttons */}
       <div className="face-session-actions">
-        {showVerified ? (
+        {showVerified && isCheckedIn ? (
+          <button
+            className="button button-primary"
+            type="button"
+            onClick={() => {
+              setCheckoutIntent(true);
+              startCamera();
+            }}
+            disabled={isBusy}
+          >
+            <Camera size={16} aria-hidden="true" />
+            Check Out (Leave Work)
+          </button>
+        ) : showVerified && isCheckedOut ? (
           <span className="face-done-note">
             <Check size={16} aria-hidden="true" />
-            {isCheckedOut ? `Checked out at ${savedRecord.checkOutTime}` : `Checked in at ${savedRecord.checkInTime}`}
+            Checked out at {savedRecord.checkOutTime}
           </span>
         ) : phase === "error" ? (
           <button className="button button-primary" type="button" onClick={restart}>
