@@ -5,12 +5,12 @@ import { deleteTask, updateTask } from '@/lib/tasks/service';
 type RouteContext = { params: Promise<{ id: string }> };
 
 /**
- * Update a department task.
- * Employees (the assignee) may change status / add notes; managers (the
- * assigner) may edit fields or cancel. Everyone else gets 403/404.
+ * Update a task.
+ * Employees (the assignee) may change status / add notes; managers and
+ * administrators (the assigner) may edit fields or cancel. Everyone else gets 403/404.
  */
 export async function PATCH(request: NextRequest, context: RouteContext) {
-  const auth = await requireApiUser(['manager', 'employee']);
+  const auth = await requireApiUser(['admin', 'manager', 'employee']);
   if (auth.response) return auth.response;
 
   const { id } = await context.params;
@@ -44,9 +44,9 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   }
 }
 
-/** Remove (cancel) a task. Managers only, and only tasks they assigned. */
+/** Remove (cancel) a task. Managers and administrators only, and only tasks they assigned. */
 export async function DELETE(_request: NextRequest, context: RouteContext) {
-  const auth = await requireApiUser(['manager', 'employee']);
+  const auth = await requireApiUser(['admin', 'manager']);
   if (auth.response) return auth.response;
 
   const { id } = await context.params;

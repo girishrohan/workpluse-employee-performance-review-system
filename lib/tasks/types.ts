@@ -41,7 +41,7 @@ export interface TaskRecord {
 }
 
 export interface TasksPayload {
-  role: 'manager' | 'employee';
+  role: 'manager' | 'employee' | 'admin';
   department: string | null;
   /** Office-timezone date (YYYY-MM-DD) used for the overdue flags. */
   today: string;
@@ -57,6 +57,7 @@ export interface TaskAssignee {
   email: string;
   employeeCode: string | null;
   jobTitle: string;
+  department: string | null;
 }
 
 export interface TaskAssigneesPayload {

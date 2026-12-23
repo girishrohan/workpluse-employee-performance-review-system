@@ -245,6 +245,67 @@ async function listDepartmentAssignees(
       email,
       employeeCode: row.employee_code ?? null,
       jobTitle: row.job_title ?? 'Team member',
+      department: row.department ?? null,
+    });
+  }
+
+  return assignees;
+}
+
+/**
+ * All HR and Manager accounts across every department — eligible assignees
+ * when an administrator assigns a task. Employees are completely excluded.
+ */
+async function listAdminEligibleAssignees(
+  db: Database,
+  session: VerifiedSession
+): Promise<TaskAssignee[]> {
+  const rows = await db.all<EmployeeDirectoryRow[]>(
+    `SELECT
+        e.employee_id,
+        e.employee_code,
+        e.employee_name,
+        e.department,
+        e.job_title,
+        e.status,
+        e.email,
+        u.id AS user_id,
+        LOWER(u.role) AS user_role,
+        u.is_active AS user_is_active,
+        u.full_name AS user_full_name,
+        u.email AS user_email
+      FROM employees e
+      LEFT JOIN users u
+        ON (
+          (e.employee_code IS NOT NULL AND u.employee_code IS NOT NULL AND u.employee_code = e.employee_code)
+          OR (e.email IS NOT NULL AND LOWER(TRIM(e.email)) = LOWER(TRIM(u.email)))
+        )
+      WHERE LOWER(COALESCE(e.status, 'active')) IN ('active', 'on leave')
+        AND (LOWER(u.role) = 'hr' OR LOWER(u.role) = 'manager')
+      ORDER BY e.employee_name COLLATE NOCASE`
+  );
+
+  const seen = new Set<string>();
+  const assignees: TaskAssignee[] = [];
+
+  for (const row of rows) {
+    const employeeId = String(row.employee_id);
+    if (seen.has(employeeId)) continue;
+
+    const name = row.employee_name || row.user_full_name || 'Employee';
+    const email = (row.email || row.user_email || '').trim();
+    if (!name.trim()) continue;
+
+    seen.add(employeeId);
+    assignees.push({
+      id: employeeId,
+      employeeId,
+      userId: row.user_id ? String(row.user_id) : null,
+      fullName: name,
+      email,
+      employeeCode: row.employee_code ?? null,
+      jobTitle: row.job_title ?? 'Team member',
+      department: row.department ?? null,
     });
   }
 
@@ -280,7 +341,11 @@ export async function listTasks(
   const clauses: string[] = [];
   const args: (string | null)[] = [];
 
-  if (session.role === 'manager') {
+  if (session.role === 'admin') {
+    // Administrators see the tasks they created (like managers see their own).
+    clauses.push('t.assigned_by_manager_id = ?');
+    args.push(session.userId);
+  } else if (session.role === 'manager') {
     clauses.push('t.assigned_by_manager_id = ?');
     args.push(session.userId);
   } else {
@@ -331,17 +396,23 @@ export async function listTasks(
     session.role === 'manager' ? await resolveManagerDepartment(db, session) : null;
 
   return {
-    role: session.role === 'manager' ? 'manager' : 'employee',
+    role: session.role === 'employee' ? 'employee' : 'manager',
     department,
     today,
     tasks: rows.map((row) => mapTask(row, today)),
   };
 }
 
-/** Employees in the signed-in manager's department (for the assign picker). */
+/** Employees in the signed-in manager's department (for the assign picker).
+ * Administrators see every HR and Manager account across all departments. */
 export async function getTaskAssignees(session: VerifiedSession): Promise<TaskAssigneesPayload> {
   const db = await getDb();
   await ensureTasksTable(db);
+
+  if (session.role === 'admin') {
+    const assignees = await listAdminEligibleAssignees(db, session);
+    return { department: null, assignees };
+  }
 
   const department = await resolveManagerDepartment(db, session);
   if (!department) return { department: null, assignees: [] };
@@ -350,9 +421,10 @@ export async function getTaskAssignees(session: VerifiedSession): Promise<TaskAs
 }
 
 /**
- * Create a department task. Managers only; the assignee must be an active
- * employee in the manager's own department (directory-sourced). If the employee
- * has a linked login account, we store it; otherwise we store the employee record.
+ * Create a task. Managers and HR partners assign to employees in their own
+ * department. Administrators can assign to any HR or Manager account
+ * (employees are excluded). If an admin tries to assign to an employee,
+ * returns 403.
  */
 export async function createTask(
   session: VerifiedSession,
@@ -362,16 +434,8 @@ export async function createTask(
   const db = await getDb();
   await ensureTasksTable(db);
 
-  if (!['manager', 'hr'].includes(session.role)) {
-    return { error: 'Only department managers and HR partners can assign tasks.', status: 403 };
-  }
-
-  const department = await resolveManagerDepartment(db, session);
-  if (!department) {
-    return {
-      error: 'Your account is not linked to a department yet. Ask an administrator to set your employee code.',
-      status: 400,
-    };
+  if (!['manager', 'hr', 'admin'].includes(session.role)) {
+    return { error: 'Only department managers, HR partners, and administrators can assign tasks.', status: 403 };
   }
 
   const title = String(input.title ?? '').trim();
@@ -387,17 +451,42 @@ export async function createTask(
 
   const priority = asPriority(input.priority) ?? 'medium';
 
-  // Resolve assignee from department directory (accept employeeId or legacy userId).
-  const assignees = await listDepartmentAssignees(db, department, session);
-  const requestedEmployeeId = String(input.assignedToEmployeeId ?? '').trim();
-  const requestedUserId = String(input.assignedToUserId ?? '').trim();
-  const assignee = assignees.find((a) =>
-    (requestedEmployeeId && a.employeeId === requestedEmployeeId) ||
-    (requestedUserId && (a.employeeId === requestedUserId || a.userId === requestedUserId))
-  );
+  let department: string;
+  let assignee: TaskAssignee | null = null;
 
-  if (!assignee) {
-    return { error: 'Pick an employee from your own department.', status: 400 };
+  if (session.role === 'admin') {
+    // Administrators can assign to any HR or Manager account (no employees).
+    const assignees = await listAdminEligibleAssignees(db, session);
+    const requestedEmployeeId = String(input.assignedToEmployeeId ?? '').trim();
+    const requestedUserId = String(input.assignedToUserId ?? '').trim();
+    assignee = assignees.find((a) =>
+      (requestedEmployeeId && a.employeeId === requestedEmployeeId) ||
+      (requestedUserId && (a.employeeId === requestedUserId || a.userId === requestedUserId))
+    ) ?? null;
+    if (!assignee) {
+      return { error: 'Administrators can only assign tasks to HR or Manager accounts.', status: 403 };
+    }
+    department = assignee.department ?? 'Unassigned';
+  } else {
+    // Managers and HR partners: department-scoped, assign to employees only.
+    const dept = await resolveManagerDepartment(db, session);
+    if (!dept) {
+      return {
+        error: 'Your account is not linked to a department yet. Ask an administrator to set your employee code.',
+        status: 400,
+      };
+    }
+    department = dept;
+    const assignees = await listDepartmentAssignees(db, department, session);
+    const requestedEmployeeId = String(input.assignedToEmployeeId ?? '').trim();
+    const requestedUserId = String(input.assignedToUserId ?? '').trim();
+    assignee = assignees.find((a) =>
+      (requestedEmployeeId && a.employeeId === requestedEmployeeId) ||
+      (requestedUserId && (a.employeeId === requestedUserId || a.userId === requestedUserId))
+    ) ?? null;
+    if (!assignee) {
+      return { error: 'Pick an employee from your own department.', status: 400 };
+    }
   }
 
   const assignedToUserId = assignee.userId || assignee.employeeId; // satisfies NOT NULL
@@ -623,8 +712,8 @@ export async function deleteTask(
   );
 
   if (!row) return { error: 'Task not found.', status: 404 };
-  if (session.role !== 'manager' || row.assigned_by_manager_id !== session.userId) {
-    return { error: 'Only the assigning manager can delete a task.', status: 403 };
+  if (!['manager', 'admin'].includes(session.role) || row.assigned_by_manager_id !== session.userId) {
+    return { error: 'Only the assigning manager or administrator can delete a task.', status: 403 };
   }
 
   await db.run('DELETE FROM tasks WHERE id = ?', taskId);

@@ -35,8 +35,9 @@ type NavItem = {
 
 const ALL_ROLES: readonly UserRole[] = ["admin", "hr", "manager", "employee"];
 const PEOPLE_ROLES: readonly UserRole[] = ["admin", "hr", "manager"];
-/** Department tasks are a manager-employee workflow; admin/HR are excluded. */
-const TASK_ROLES: readonly UserRole[] = ["manager", "employee"];
+/** Department tasks: managers and employees use it as before; admins can also
+ * assign tasks to HR and Manager accounts (no employees). */
+const TASK_ROLES: readonly UserRole[] = ["admin", "manager", "employee"];
 const HR_ROLES: readonly UserRole[] = ["hr"];
 
 const navigation: NavItem[] = [

@@ -11,7 +11,8 @@ export const metadata: Metadata = pageMetadata({
 });
 
 export default async function TasksPage() {
-  const session = await requirePageRole(["manager", "employee"]);
+  const session = await requirePageRole(["admin", "manager", "employee"]);
 
-  return <TasksView role={session.role === "manager" ? "manager" : "employee"} fullName={session.fullName} />;
+  // Admins reuse the manager task UI (assign + track), employees see their own tasks.
+  return <TasksView role={session.role === "employee" ? "employee" : "manager"} fullName={session.fullName} />;
 }

@@ -30,7 +30,7 @@ import {
 } from "@/lib/tasks/types";
 
 type Toast = { tone: "success" | "error"; text: string } | null;
-type Role = "manager" | "employee";
+type Role = "manager" | "employee" | "admin";
 
 const STATUS_OPTIONS: Array<{ value: "" | TaskStatus; label: string }> = [
   { value: "", label: "All active" },
