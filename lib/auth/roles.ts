@@ -110,9 +110,9 @@ export function canAssignDepartmentTasks(role: UserRole): boolean {
   return role === 'manager';
 }
 
-/** The Tasks module is visible to department managers and employees only. */
+/** The Tasks module is visible to department managers, employees, and administrators. */
 export function canViewTasksModule(role: UserRole): boolean {
-  return role === 'manager' || role === 'employee';
+  return role === 'manager' || role === 'employee' || role === 'admin';
 }
 
 /**
@@ -126,7 +126,7 @@ export const PROTECTED_ROUTES: ReadonlyArray<{ prefix: string; roles: readonly U
   { prefix: '/cycles', roles: ROLES },
   { prefix: '/assessments', roles: ROLES },
   { prefix: '/attendance', roles: ROLES },
-  { prefix: '/tasks', roles: ['manager', 'employee'] },
+  { prefix: '/tasks', roles: ['admin', 'manager', 'employee'] },
   { prefix: '/settings', roles: ROLES },
   { prefix: '/profile', roles: ROLES },
 ];
