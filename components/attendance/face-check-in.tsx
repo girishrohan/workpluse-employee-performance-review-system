@@ -167,6 +167,7 @@ export function FaceCheckIn({
         const endpoint = isCheckOut ? "/api/attendance/check-out" : "/api/attendance/check-in";
         const response = await fetch(endpoint, {
           method: "POST",
+          cache: "no-store",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ faceVerified: true, confidence }),
         });

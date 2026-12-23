@@ -3,6 +3,8 @@ import { requireApiUser } from '@/lib/auth/api-guard';
 import { getAdminAttendance } from '@/lib/attendance/service';
 import { attendanceErrorResponse } from '@/lib/attendance/http';
 
+export const dynamic = 'force-dynamic';
+
 /** Attendance tracker: org-wide for admins/HR, department-scoped for managers,
  * self-scoped for employees. */
 export async function GET(request: NextRequest) {

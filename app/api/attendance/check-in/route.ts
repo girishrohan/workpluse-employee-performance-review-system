@@ -3,6 +3,8 @@ import { requireApiUser } from '@/lib/auth/api-guard';
 import { ATTENDANCE_TIMEZONE, LATE_AFTER, checkIn } from '@/lib/attendance/service';
 import { attendanceErrorResponse } from '@/lib/attendance/http';
 
+export const dynamic = 'force-dynamic';
+
 /** Face-cam check-in for employees and HR partners. */
 export async function POST(request: NextRequest) {
   const auth = await requireApiUser(['employee', 'hr', 'manager']);
