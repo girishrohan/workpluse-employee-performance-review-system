@@ -180,6 +180,19 @@ function computeShiftFlag(checkOutTime: string | null, workingHours: number | nu
   return null;
 }
 
+/**
+ * Derive the human-readable shift status badge from worked hours.
+ * >= 8 hrs: Full Day
+ * 4 hrs – 7 hrs 59 mins: Half Day
+ * < 4 hrs: Very Short Period
+ */
+function computeShiftStatus(workingHours: number | null): string | null {
+  if (workingHours == null) return null;
+  if (workingHours >= 8) return 'Full Day';
+  if (workingHours >= 4) return 'Half Day';
+  return 'Very Short Period';
+}
+
 function asText(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   const text = String(value).trim();
@@ -310,6 +323,7 @@ function mapAttendance(row: AttendanceRow): AttendanceRecord {
   }
 
   const shiftFlag = row.shift_flag != null ? String(row.shift_flag) : computeShiftFlag(row.check_out_time, workingHours);
+  const shiftStatus = computeShiftStatus(workingHours);
 
   return {
     id: row.attendance_id,
@@ -324,6 +338,7 @@ function mapAttendance(row: AttendanceRow): AttendanceRecord {
     checkOutTime: asText(row.check_out_time),
     workingHours,
     shiftFlag,
+    shiftStatus,
     status: row.status as AttendanceStatus,
     verificationMethod: row.verification_method ?? 'face-cam',
     faceConfidence: row.face_confidence === null ? null : Number(row.face_confidence),
@@ -411,7 +426,11 @@ export async function checkIn(
     now.date
   );
   if (existing) {
-    return { alreadyMarked: true, record: mapAttendance(existing) };
+    throw new AttendanceError(
+      'You have already checked in today. Check-out is available after your shift starts.',
+      409,
+      'ALREADY_CHECKED_IN'
+    );
   }
 
   const onLeave = await db.get<LeaveRow>(
@@ -496,13 +515,17 @@ export async function checkOut(
   if (!existing) {
     throw new AttendanceError(
       'No check-in found for today. Please check in first.',
-      404,
+      400,
       'NO_CHECK_IN'
     );
   }
 
   if (existing.check_out_at) {
-    return { alreadyMarked: true, record: mapAttendance(existing) };
+    throw new AttendanceError(
+      'You have already checked out today.',
+      409,
+      'ALREADY_CHECKED_OUT'
+    );
   }
 
   const confidence =

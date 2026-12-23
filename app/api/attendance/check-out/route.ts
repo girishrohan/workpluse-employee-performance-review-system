@@ -20,9 +20,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       ...result,
       timezone: ATTENDANCE_TIMEZONE,
-      message: result.alreadyMarked
-        ? `You already checked out at ${result.record.checkOutTime}.`
-        : `Checked out at ${result.record.checkOutTime}. Working hours: ${result.record.workingHours ?? 0}h.`,
+      message: `Checked out at ${result.record.checkOutTime}. Working hours: ${result.record.workingHours ?? 0}h.`,
     });
   } catch (error) {
     return attendanceErrorResponse(error);

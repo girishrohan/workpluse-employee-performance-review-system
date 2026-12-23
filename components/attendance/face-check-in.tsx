@@ -89,7 +89,7 @@ export function FaceCheckIn({
   const [savedRecord, setSavedRecord] = useState<AttendanceRecord | null>(todayRecord);
   const [clock, setClock] = useState<string>("");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [checkoutIntent, setCheckoutIntent] = useState(false);
+  const [scanMode, setScanMode] = useState<"check-in" | "check-out" | null>(null);
   const checkInAtRef = useRef<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -111,14 +111,6 @@ export function FaceCheckIn({
   useEffect(() => {
     checkInAtRef.current = savedRecord?.checkInAt ?? null;
   }, [savedRecord]);
-
-  // Reset the check-out intent once the server confirms check-out (checkOutAt
-  // is set), so the next scan is treated as a fresh check-in attempt.
-  useEffect(() => {
-    if (savedRecord?.checkOutAt) {
-      setCheckoutIntent(false);
-    }
-  }, [savedRecord?.checkOutAt]);
 
   // Live clock + elapsed session timer. The timer counts up from the DB
   // check-in timestamp (checkInAt) so it continues correctly across refreshes.
@@ -250,7 +242,7 @@ export function FaceCheckIn({
               const confidence = faces[0]?.categories?.[0]?.score ?? 0.9;
               scanningRef.current = false;
               stopCamera();
-              void submitSession(confidence, checkoutIntent || isCheckedOut);
+              void submitSession(confidence, scanMode === "check-out");
               return;
             }
           } else {
@@ -269,9 +261,10 @@ export function FaceCheckIn({
     };
 
     rafRef.current = requestAnimationFrame(tick);
-  }, [stopCamera, submitSession, isCheckedOut, checkoutIntent]);
+  }, [stopCamera, submitSession, isCheckedOut, scanMode]);
 
-  const startCamera = useCallback(async () => {
+  const startCamera = useCallback(async (mode: "check-in" | "check-out") => {
+    setScanMode(mode);
     const token = startTokenRef.current + 1;
     startTokenRef.current = token;
     setError(null);
@@ -355,7 +348,7 @@ export function FaceCheckIn({
     } finally {
       window.clearTimeout(watchdog);
     }
-  }, [startScanLoop, stopCamera, isCheckedOut, checkoutIntent]);
+  }, [startScanLoop, stopCamera, isCheckedOut, scanMode]);
 
   const restart = () => {
     startTokenRef.current += 1;
@@ -521,25 +514,7 @@ export function FaceCheckIn({
 
       {/* Action buttons */}
       <div className="face-session-actions">
-        {showVerified && isCheckedIn ? (
-          <button
-            className="button button-primary"
-            type="button"
-            onClick={() => {
-              setCheckoutIntent(true);
-              startCamera();
-            }}
-            disabled={isBusy}
-          >
-            <Camera size={16} aria-hidden="true" />
-            Check Out (Leave Work)
-          </button>
-        ) : showVerified && isCheckedOut ? (
-          <span className="face-done-note">
-            <Check size={16} aria-hidden="true" />
-            Checked out at {savedRecord.checkOutTime}
-          </span>
-        ) : phase === "error" ? (
+        {phase === "error" ? (
           <button className="button button-primary" type="button" onClick={restart}>
             <RefreshCw size={16} aria-hidden="true" />
             Try again
@@ -547,7 +522,11 @@ export function FaceCheckIn({
         ) : phase === "saving" || phase === "starting" ? (
           <button className="button button-primary" type="button" disabled>
             <Loader2 size={16} className="spin" aria-hidden="true" />
-            {phase === "saving" ? (isCheckedOut ? "Saving check-out…" : "Saving check-in…") : "Preparing camera…"}
+            {phase === "saving"
+              ? isCheckedOut
+                ? "Saving check-out…"
+                : "Saving check-in…"
+              : "Preparing camera…"}
           </button>
         ) : phase === "scanning" ? (
           <button
@@ -562,16 +541,46 @@ export function FaceCheckIn({
             <CameraOff size={16} aria-hidden="true" />
             Cancel scan
           </button>
-        ) : isCheckedOut ? (
-          <button className="button button-outline" type="button" onClick={restart}>
-            <RefreshCw size={16} aria-hidden="true" />
-            New session
-          </button>
+        ) : showVerified && isCheckedOut ? (
+          <>
+            <div className="face-session-complete">
+              <Check size={16} aria-hidden="true" />
+              <span>Completed for today — resets tomorrow</span>
+            </div>
+            <div className="face-session-summary">
+              <span><strong>Check In:</strong> {savedRecord.checkInTime}</span>
+              <span><strong>Check Out:</strong> {savedRecord.checkOutTime}</span>
+              <span>
+                <strong>Hours Worked:</strong> {savedRecord.workingHours != null ? savedRecord.workingHours.toFixed(2) : "—"}h
+              </span>
+              {savedRecord.shiftStatus && (
+                <span className={`shift-badge shift-${savedRecord.shiftStatus.toLowerCase().replace(" ", "-")}`}>
+                  {savedRecord.shiftStatus}
+                </span>
+              )}
+            </div>
+          </>
         ) : (
-          <button className="button button-primary" type="button" onClick={startCamera}>
-            <Camera size={16} aria-hidden="true" />
-            {isCheckedIn ? "Check Out (Leave Work)" : "Capture &amp; Check In"}
-          </button>
+          <div className="face-session-btn-row">
+            <button
+              className={`button ${(!isCheckedIn && !isCheckedOut) ? "button-primary button-glow" : "button-outline"}`}
+              type="button"
+              onClick={() => startCamera("check-in")}
+              disabled={isBusy || isCheckedIn || isCheckedOut}
+            >
+              <Camera size={16} aria-hidden="true" />
+              Check In
+            </button>
+            <button
+              className={`button ${(isCheckedIn && !isCheckedOut) ? "button-primary button-glow" : "button-outline"}`}
+              type="button"
+              onClick={() => startCamera("check-out")}
+              disabled={isBusy || !isCheckedIn || isCheckedOut}
+            >
+              <Clock size={16} aria-hidden="true" />
+              Check Out
+            </button>
+          </div>
         )}
       </div>
     </section>

@@ -21,9 +21,7 @@ export async function POST(request: NextRequest) {
       ...result,
       timezone: ATTENDANCE_TIMEZONE,
       lateAfter: LATE_AFTER,
-      message: result.alreadyMarked
-        ? `You already checked in at ${result.record.checkInTime}.`
-        : `Checked in at ${result.record.checkInTime} — ${result.record.status.toLowerCase()}.`,
+      message: `Checked in at ${result.record.checkInTime} — ${result.record.status.toLowerCase()}.`,
     });
   } catch (error) {
     return attendanceErrorResponse(error);
