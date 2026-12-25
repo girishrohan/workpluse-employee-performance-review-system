@@ -211,6 +211,10 @@ async function listDepartmentAssignees(
   const managerEmployeeId = await resolveManagerEmployeeId(db, session);
   const managerEmail = normalizeEmail(session.email);
 
+  // Managers/HR assign tasks to employees in their own department.
+  // Administrators use listAdminEligibleAssignees instead (HR/Manager only).
+  const isManagerOrHR = session.role === 'manager' || session.role === 'hr';
+
   const seen = new Set<string>();
   const assignees: TaskAssignee[] = [];
 
@@ -223,9 +227,14 @@ async function listDepartmentAssignees(
     const rowEmail = normalizeEmail(row.email || row.user_email);
     if (managerEmail && rowEmail && rowEmail === managerEmail) continue;
 
-    // The assignee picker offers HR and Manager accounts only.
     const role = String(row.user_role ?? '').toLowerCase();
-    if (role !== 'hr' && role !== 'manager') continue;
+    if (isManagerOrHR) {
+      // Managers/HR can only assign to employee accounts.
+      if (role !== 'employee') continue;
+    } else {
+      // Other roles (should not reach here for this function): HR/Manager only.
+      if (role !== 'hr' && role !== 'manager') continue;
+    }
 
     // Exclude deactivated linked user accounts? The employee directory record may still be active;
     // we allow assignment to the employee record (they may not need login), but prefer active users.
@@ -404,6 +413,7 @@ export async function listTasks(
 }
 
 /** Employees in the signed-in manager's department (for the assign picker).
+ * Managers and HR partners see employee accounts in their own department.
  * Administrators see every HR and Manager account across all departments. */
 export async function getTaskAssignees(session: VerifiedSession): Promise<TaskAssigneesPayload> {
   const db = await getDb();

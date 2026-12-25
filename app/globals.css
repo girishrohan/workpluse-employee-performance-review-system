@@ -182,6 +182,19 @@ button { color: inherit; }
 .tasks-filter span { color: #7d8d99; font-size: 9px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; }
 .tasks-filter select, .tasks-filter input { min-height: 34px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--navy); font-size: 11px; }
 .tasks-assignee-hint { margin: 8px 0 0; color: #8796a1; font-size: 10px; line-height: 1.6; }
+
+/* Searchable employee picker in the Assign Task modal */
+.employee-picker { position: relative; }
+.employee-picker input[type="text"] { min-height: 34px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--navy); font-size: 11px; width: 100%; box-sizing: border-box; }
+.employee-picker-list { position: absolute; top: 100%; left: 0; right: 0; margin: 4px 0 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--navy); font-size: 11px; max-height: 260px; overflow-y: auto; box-shadow: 0 4px 12px rgba(0,0,0,0.06); z-index: 50; display: none; }
+.employee-picker input[type="text"]:focus + .employee-picker-list,
+.employee-picker-list:hover { display: block; }
+.employee-picker-item { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; cursor: pointer; border-bottom: 1px solid #f2f5f7; }
+.employee-picker-item:last-child { border-bottom: none; }
+.employee-picker-item:hover { background: #f7faf9; }
+.employee-picker-item-selected { background: #e8f5f0; border-left: 3px solid var(--teal-dark); }
+.employee-picker-name { font-weight: 700; color: var(--navy); }
+.employee-picker-meta { color: #7d8d99; font-size: 10px; }
 .priority-chip { display: inline-flex; align-items: center; padding: 4px 8px; border-radius: 20px; font-size: 9px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; }
 .priority-high { background: var(--rose-pale); color: var(--rose); }
 .priority-medium { background: #fdf3e2; color: #a4700f; }

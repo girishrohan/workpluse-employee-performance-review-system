@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/auth/api-guard';
 import { getTaskAssignees } from '@/lib/tasks/service';
 
+export const dynamic = 'force-dynamic';
+
 /**
  * Assignee picker for the "Assign task" form.
  * - Managers/HR: active employee accounts in their own department.

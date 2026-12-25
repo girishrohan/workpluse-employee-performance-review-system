@@ -242,6 +242,8 @@ function ManagerTasks({
   const [editing, setEditing] = useState<TaskRecord | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<TaskRecord | null>(null);
   const [busy, setBusy] = useState(false);
+  const [assigneeSearch, setAssigneeSearch] = useState("");
+  const [selectedAssigneeId, setSelectedAssigneeId] = useState<string | null>(null);
 
   const {
     data: assigneeData,
@@ -268,8 +270,18 @@ function ManagerTasks({
           due_date: form.get("due_date"),
           priority: form.get("priority"),
           assigned_to_employee_id: form.get("assigned_to_employee_id"),
-      assigned_to_user_id: form.get("assigned_to_employee_id"),
+          assigned_to_user_id: form.get("assigned_to_employee_id"),
         };
+
+    // Validate assignee selection for new tasks.
+    if (!editing && !selectedAssigneeId) {
+      onToast({
+        tone: "error",
+        text: "Please select an employee from your department.",
+      });
+      setBusy(false);
+      return;
+    }
 
     try {
       const response = await fetch(editing ? `/api/tasks/${editing.id}` : "/api/tasks", {
@@ -484,22 +496,77 @@ function ManagerTasks({
                 {!editing && (
                   <label className="field field-wide">
                     <span>Employee</span>
-                    <select name="assigned_to_employee_id" required defaultValue="">
-                      <option value="" disabled>
-                        {assigneesLoading ? "Loading employees…" : "Select an employee"}
-                      </option>
-                      {(assigneeData?.assignees ?? []).map((assignee) => (
-                        <option key={assignee.id} value={assignee.id}>
-                          {assignee.fullName} · {assignee.jobTitle}
-                          {assignee.employeeCode ? ` (${assignee.employeeCode})` : ""}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="employee-picker">
+                      <input
+                        type="text"
+                        value={assigneeSearch}
+                        placeholder="Search by name, email, or employee ID"
+                        onChange={(event) => {
+                          setAssigneeSearch(event.target.value);
+                          // Clear selection when search changes so the user re-picks
+                          if (event.target.value.trim()) setSelectedAssigneeId(null);
+                        }}
+                      />
+                      <ul className="employee-picker-list">
+                        {(assigneeData?.assignees ?? [])
+                          .filter((assignee) => {
+                            const q = assigneeSearch.trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              assignee.fullName.toLowerCase().includes(q) ||
+                              assignee.email.toLowerCase().includes(q) ||
+                              (assignee.employeeCode ?? "").toLowerCase().includes(q)
+                            );
+                          })
+                          .map((assignee) => (
+                            <li
+                              key={assignee.id}
+                              className={`employee-picker-item ${
+                                selectedAssigneeId === assignee.id
+                                  ? "employee-picker-item-selected"
+                                  : ""
+                              }`}
+                              onClick={() => {
+                                setSelectedAssigneeId(assignee.id);
+                                setAssigneeSearch(assignee.fullName);
+                              }}
+                            >
+                              <span className="employee-picker-name">
+                                {assignee.fullName}
+                              </span>
+                              <span className="employee-picker-meta">
+                                {assignee.jobTitle}
+                                {assignee.employeeCode ? ` · ${assignee.employeeCode}` : ""}
+                              </span>
+                            </li>
+                          ))}
+                      </ul>
+                      <input
+                        type="hidden"
+                        name="assigned_to_employee_id"
+                        value={selectedAssigneeId ?? ""}
+                      />
+                      <input
+                        type="hidden"
+                        name="assigned_to_user_id"
+                        value={selectedAssigneeId ?? ""}
+                      />
+                    </div>
                   </label>
                 )}
-                {(assigneeData?.assignees.length === 0 && !assigneesLoading) && (
+                {(!assigneesLoading && assigneeData?.assignees && assigneeData.assignees.filter((assignee) => {
+                  const q = assigneeSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    assignee.fullName.toLowerCase().includes(q) ||
+                    assignee.email.toLowerCase().includes(q) ||
+                    (assignee.employeeCode ?? "").toLowerCase().includes(q)
+                  );
+                }).length === 0) && (
                   <p className="tasks-assignee-hint">
-                    No active employees found in your department yet. Add employees to this department in the directory, then assign tasks here.
+                    {assigneeSearch.trim()
+                      ? "No employees match your search."
+                      : "No active employees found in your department yet. Add employees to this department in the directory, then assign tasks here."}
                   </p>
                 )}
                 <label className="field field-wide">
