@@ -7,6 +7,9 @@ import { getDb, ensureSeededAccounts } from '@/lib/db/client';
 import { isUserRole, roleRedirect } from '@/lib/auth/roles';
 import { recordAuditEvent } from '@/lib/audit/log';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
 function errorResponse(message: string, code: string, status: number) {
   return NextResponse.json({ error: message, code }, { status });
 }

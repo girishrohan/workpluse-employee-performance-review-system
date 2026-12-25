@@ -88,13 +88,15 @@ export type Database = DbAdapter;
 
 let dbInstance: DbAdapter | null = null;
 let dbPromise: Promise<DbAdapter> | null = null;
+let dbInitLock: Promise<DbAdapter> | null = null;
 
 /**
  * Resolve the database connection target.
  *
- * Production (Vercel): set `TURSO_DATABASE_URL` (libsql://...) and `TURSO_AUTH_TOKEN`,
- *                      or the app seamlessly defaults to `/tmp/workpulse.db` seeded from
- *                      the bundled repository database.
+ * Production (any platform, including Vercel): REQUIRES `TURSO_DATABASE_URL`
+ * (libsql://...) and `TURSO_AUTH_TOKEN`. A file-backed SQLite path is NEVER
+ * used in production because the filesystem is ephemeral / read-only and
+ * employee writes would not persist across cold starts.
  * Local development:   uses a file-backed database at `DATABASE_PATH` (default ./data/workpulse.db).
  */
 function resolveDatabaseTarget(): { url: string; authToken?: string } {
@@ -106,41 +108,20 @@ function resolveDatabaseTarget(): { url: string; authToken?: string } {
     };
   }
 
-  const isVercel = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-  const bundledDbPath = resolve(join(process.cwd(), 'data', 'workpulse.db'));
-
-  let targetPath: string;
-  if (isVercel) {
-    // Vercel serverless environment: root filesystem is read-only, writable space is /tmp.
-    // /tmp is EPHEMERAL — wiped between cold starts. A file-backed database there
-    // cannot persist employee writes across invocations. Production REQUIRES
-    // TURSO_DATABASE_URL + TURSO_AUTH_TOKEN (a hosted Turso database).
-    if (!tursoUrl) {
-      const hint = 'Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in Vercel project settings (create a free database at https://turso.tech).';
-      console.error('[Database] TURSO_DATABASE_URL is required on Vercel. The filesystem is ephemeral: /tmp/workpulse.db is wiped between cold starts, so employee writes will not persist. ' + hint);
-      throw new Error('TURSO_DATABASE_URL is required on Vercel for persistent employee data. ' + hint);
-    }
-    targetPath = '/tmp/workpulse.db';
-    if (!existsSync(/* turbopackIgnore: true */ targetPath)) {
-      if (existsSync(/* turbopackIgnore: true */ bundledDbPath)) {
-        try {
-          mkdirSync(/* turbopackIgnore: true */ dirname(targetPath), { recursive: true });
-          copyFileSync(/* turbopackIgnore: true */ bundledDbPath, targetPath);
-          console.log('[Database] Seeded /tmp/workpulse.db from bundled database');
-        } catch (copyErr) {
-          console.error('[Database] Could not copy bundled database to /tmp:', copyErr);
-        }
-      } else {
-        console.warn('[Database] Bundled database not found at', bundledDbPath, '- initializing fresh database at /tmp/workpulse.db');
-      }
-    }
-  } else {
-    const rawDbPath = process.env.DATABASE_PATH?.trim();
-    targetPath =
-      rawDbPath && rawDbPath.length > 0
-        ? resolve(rawDbPath)
-        : bundledDbPath;
+  const isProduction = process.env.NODE_ENV === 'production';
+  if (isProduction) {
+    const missing = ['TURSO_DATABASE_URL'].filter((v) => !process.env[v]).join(', ');
+    const hint = 'Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in your production environment (create a free database at https://turso.tech).';
+    console.error(`[Database] ${missing} is required in production. Production must use a hosted Turso database; a file: SQLite path is never used in production because writes do not persist across cold starts. ${hint}`);
+    throw new Error(`${missing} is required in production for persistent data. ${hint}`);
   }
+
+  const bundledDbPath = resolve(join(process.cwd(), 'data', 'workpulse.db'));
+  const rawDbPath = process.env.DATABASE_PATH?.trim();
+  const targetPath =
+    rawDbPath && rawDbPath.length > 0
+      ? resolve(rawDbPath)
+      : bundledDbPath;
 
   const dir = dirname(targetPath);
   if (!existsSync(/* turbopackIgnore: true */ dir)) mkdirSync(/* turbopackIgnore: true */ dir, { recursive: true });
@@ -153,43 +134,50 @@ export async function getDb(): Promise<DbAdapter> {
   if (dbInstance) return dbInstance;
   if (dbPromise) return dbPromise;
 
-  dbPromise = (async () => {
+  // Serialise database initialization across concurrent cold starts so only one
+  // serverless instance runs schema migration + seeding at a time. Other
+  // instances wait on the same promise and reuse the result. On failure the
+  // lock is cleared so a subsequent call can retry.
+  const initLock = dbInitLock ?? (dbInitLock = (async () => {
+    const { url, authToken } = resolveDatabaseTarget();
+    const client = createClient(authToken ? { url, authToken } : { url });
+    const db = new DbAdapter(client);
+
+    // SQLite-dialect setup (supported by libSQL / Turso)
+    await db.run('PRAGMA foreign_keys = ON');
+
+    // Auto-migrate schema (CREATE TABLE IF NOT EXISTS). Idempotent — safe to
+    // run on every cold start; concurrent instances are serialised by this lock.
+    await autoMigrateSchema(db);
+
+    // Seed/reconcile demo data. This is a convenience, never a hard
+    // dependency: a seeding problem must not take the whole workspace down
+    // (for example when a Turso cold start is slow or the disk is read-only).
+    // All seeders are idempotent (check-before-insert / INSERT OR IGNORE).
     try {
-      const { url, authToken } = resolveDatabaseTarget();
-      const client = createClient(authToken ? { url, authToken } : { url });
-      const db = new DbAdapter(client);
-
-      // SQLite-dialect setup (supported by libSQL / Turso)
-      await db.run('PRAGMA foreign_keys = ON');
-
-      // Auto-migrate schema (CREATE TABLE IF NOT EXISTS)
-      await autoMigrateSchema(db);
-
-      // Seed/reconcile demo data. This is a convenience, never a hard
-      // dependency: a seeding problem must not take the whole workspace down
-      // (for example when a Turso cold start is slow or the disk is read-only).
-      try {
       // Seeding order matters: sample employees are inserted before the
       // canonical accounts so the demo roster is never skipped just because
       // the seeded manager employee records already exist.
-        await ensureSampleData(db);
-        await ensureSeededAccounts(db);
-        await ensureAttendanceSampleData(db);
-      } catch (seedErr) {
-        console.error('[Database] Seeding skipped (continuing with existing data):', seedErr);
-      }
-
-      dbInstance = db;
-      return db;
-    } catch (err) {
-      console.error('[Database] Failed to connect or initialize database:', err);
-      throw err;
-    } finally {
-      dbPromise = null;
+      await ensureSampleData(db);
+      await ensureSeededAccounts(db);
+      await ensureAttendanceSampleData(db);
+    } catch (seedErr) {
+      console.error('[Database] Seeding skipped (continuing with existing data):', seedErr);
     }
-  })();
 
-  return dbPromise;
+    dbInstance = db;
+    return db;
+  })());
+
+  try {
+    const initialized = await initLock;
+    dbInstance = initialized;
+    return initialized;
+  } catch (err) {
+    dbInitLock = null;
+    console.error('[Database] Failed to connect or initialize database:', err);
+    throw err;
+  }
 }
 
 export async function autoMigrateSchema(db: Database): Promise<void> {
