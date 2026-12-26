@@ -105,11 +105,23 @@ function isUniqueConstraintError(err: unknown): boolean {
  * employee writes would not persist across cold starts.
  * Local development:   uses a file-backed database at `DATABASE_PATH` (default ./data/workpulse.db).
  */
+/** Trim whitespace and strip accidental surrounding quotes from env values. */
+function sanitizeEnvValue(value: string | undefined): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  let trimmed = value.trim();
+  // Strip surrounding matching quotes (single or double) that Vercel may add.
+  const quoteMatch = trimmed.match(/^(['"])(.*)\1$/);
+  if (quoteMatch) {
+    trimmed = quoteMatch[2];
+  }
+  return trimmed || undefined;
+}
+
 function resolveDatabaseTarget(): { url: string; authToken?: string } {
   const isProduction =
     process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
-  const tursoUrl = process.env.TURSO_DATABASE_URL?.trim();
-  const tursoAuthToken = process.env.TURSO_AUTH_TOKEN?.trim() || undefined;
+  const tursoUrl = sanitizeEnvValue(process.env.TURSO_DATABASE_URL);
+  const tursoAuthToken = sanitizeEnvValue(process.env.TURSO_AUTH_TOKEN);
 
   if (tursoUrl) {
     if (isProduction && tursoUrl.toLowerCase().startsWith('file:')) {
@@ -208,6 +220,17 @@ export async function getDb(): Promise<DbAdapter> {
     return initialized;
   } catch (err) {
     dbInitLock = null;
+    const message = err instanceof Error ? err.message : String(err);
+    const isAuthError =
+      err instanceof Error &&
+      (message.includes('HTTP status 401') ||
+        message.includes('401') ||
+        err.name === 'LibsqlError');
+    if (isAuthError) {
+      console.error(
+        '[Database] Turso authentication failed (HTTP 401). TURSO_AUTH_TOKEN is likely invalid, expired, or mismatched with TURSO_DATABASE_URL. Verify both values in your Vercel environment variables (do not print the token itself).'
+      );
+    }
     console.error('[Database] Failed to connect or initialize database:', err);
     throw err;
   }
