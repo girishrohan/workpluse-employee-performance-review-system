@@ -1,7 +1,7 @@
 import 'server-only';
 import { createClient, type Client, type InValue, type Transaction } from '@libsql/client';
 import { resolve, join, dirname } from 'path';
-import { existsSync, mkdirSync, copyFileSync } from 'fs';
+import { existsSync, mkdirSync } from 'fs';
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
 import { ensureReviewGovernanceSchema } from '@/lib/reviews/schema';
@@ -87,8 +87,14 @@ export class DbAdapter {
 export type Database = DbAdapter;
 
 let dbInstance: DbAdapter | null = null;
-let dbPromise: Promise<DbAdapter> | null = null;
 let dbInitLock: Promise<DbAdapter> | null = null;
+let seedAccountsLock: Promise<void> | null = null;
+let accountsSeeded = false;
+
+function isUniqueConstraintError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return /UNIQUE constraint failed|SQLITE_CONSTRAINT/i.test(message);
+}
 
 /**
  * Resolve the database connection target.
@@ -100,20 +106,49 @@ let dbInitLock: Promise<DbAdapter> | null = null;
  * Local development:   uses a file-backed database at `DATABASE_PATH` (default ./data/workpulse.db).
  */
 function resolveDatabaseTarget(): { url: string; authToken?: string } {
+  const isProduction =
+    process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
   const tursoUrl = process.env.TURSO_DATABASE_URL?.trim();
+  const tursoAuthToken = process.env.TURSO_AUTH_TOKEN?.trim() || undefined;
+
   if (tursoUrl) {
+    if (isProduction && tursoUrl.toLowerCase().startsWith('file:')) {
+      const message =
+        'TURSO_DATABASE_URL must not use a file: SQLite path in production.';
+      const hint =
+        'Set TURSO_DATABASE_URL to your hosted Turso URL (libsql://...) and set TURSO_AUTH_TOKEN in your production environment (https://turso.tech).';
+      console.error(`[Database] ${message} ${hint}`);
+      throw new Error(`${message} ${hint}`);
+    }
+
+    if (
+      isProduction &&
+      /^(libsql|https|wss):\/\//i.test(tursoUrl) &&
+      !tursoAuthToken
+    ) {
+      console.error(
+        '[Database] TURSO_AUTH_TOKEN is unset in production while TURSO_DATABASE_URL points to a remote database. Authenticated Turso connections will fail until TURSO_AUTH_TOKEN is configured.'
+      );
+    }
+
     return {
       url: tursoUrl,
-      authToken: process.env.TURSO_AUTH_TOKEN?.trim() || undefined,
+      authToken: tursoAuthToken,
     };
   }
 
-  const isProduction = process.env.NODE_ENV === 'production';
   if (isProduction) {
-    const missing = ['TURSO_DATABASE_URL'].filter((v) => !process.env[v]).join(', ');
-    const hint = 'Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in your production environment (create a free database at https://turso.tech).';
-    console.error(`[Database] ${missing} is required in production. Production must use a hosted Turso database; a file: SQLite path is never used in production because writes do not persist across cold starts. ${hint}`);
-    throw new Error(`${missing} is required in production for persistent data. ${hint}`);
+    const missingVars = ['TURSO_DATABASE_URL'];
+    if (!tursoAuthToken) missingVars.push('TURSO_AUTH_TOKEN');
+    const missing = missingVars.join(', ');
+    const hint =
+      'Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN in your production environment (create a free database at https://turso.tech).';
+    console.error(
+      `[Database] Missing required production environment variable(s): ${missing}. Production must use a hosted Turso database; a file: SQLite path is never used in production because writes do not persist across cold starts. ${hint}`
+    );
+    throw new Error(
+      `Missing required production environment variable(s): ${missing}. ${hint}`
+    );
   }
 
   const bundledDbPath = resolve(join(process.cwd(), 'data', 'workpulse.db'));
@@ -132,12 +167,10 @@ function resolveDatabaseTarget(): { url: string; authToken?: string } {
 
 export async function getDb(): Promise<DbAdapter> {
   if (dbInstance) return dbInstance;
-  if (dbPromise) return dbPromise;
 
-  // Serialise database initialization across concurrent cold starts so only one
-  // serverless instance runs schema migration + seeding at a time. Other
-  // instances wait on the same promise and reuse the result. On failure the
-  // lock is cleared so a subsequent call can retry.
+  // Serialise database initialization across concurrent requests within a
+  // serverless instance so only one caller runs schema migration + seeding at
+  // a time. On failure the lock is cleared so a subsequent call can retry.
   const initLock = dbInitLock ?? (dbInitLock = (async () => {
     const { url, authToken } = resolveDatabaseTarget();
     const client = createClient(authToken ? { url, authToken } : { url });
@@ -147,7 +180,7 @@ export async function getDb(): Promise<DbAdapter> {
     await db.run('PRAGMA foreign_keys = ON');
 
     // Auto-migrate schema (CREATE TABLE IF NOT EXISTS). Idempotent — safe to
-    // run on every cold start; concurrent instances are serialised by this lock.
+    // run on every cold start; concurrent instances are handled safely.
     await autoMigrateSchema(db);
 
     // Seed/reconcile demo data. This is a convenience, never a hard
@@ -159,7 +192,7 @@ export async function getDb(): Promise<DbAdapter> {
       // canonical accounts so the demo roster is never skipped just because
       // the seeded manager employee records already exist.
       await ensureSampleData(db);
-      await ensureSeededAccounts(db);
+      await ensureSeededAccountsOnce(db);
       await ensureAttendanceSampleData(db);
     } catch (seedErr) {
       console.error('[Database] Seeding skipped (continuing with existing data):', seedErr);
@@ -535,6 +568,12 @@ async function migrateEmployeeRoster(db: Database): Promise<void> {
   if (migration) return;
 
   await db.transaction(async (tx) => {
+    const appliedInTx = await tx.get<{ migration_key: string }>(
+      'SELECT migration_key FROM workpulse_migrations WHERE migration_key = ?',
+      EMPLOYEE_ROSTER_MIGRATION
+    );
+    if (appliedInTx) return;
+
     const employeeRows = await tx.all<Record<string, unknown>[]>(
       'SELECT * FROM employees'
     );
@@ -671,7 +710,7 @@ async function migrateEmployeeRoster(db: Database): Promise<void> {
       END
     `);
     await tx.run(
-      'INSERT INTO workpulse_migrations (migration_key) VALUES (?)',
+      'INSERT OR IGNORE INTO workpulse_migrations (migration_key) VALUES (?)',
       EMPLOYEE_ROSTER_MIGRATION
     );
   });
@@ -1248,14 +1287,18 @@ async function ensureSeededEmployeeRecord(db: Database, account: SeededAccount):
   );
 
   if (!existing) {
-    await insertEmployee(db, {
-      employee_code: account.employeeCode,
-      employee_name: account.fullName,
-      department,
-      job_title: jobTitle,
-      status: 'Active',
-      email: account.email,
-    });
+    try {
+      await insertEmployee(db, {
+        employee_code: account.employeeCode,
+        employee_name: account.fullName,
+        department,
+        job_title: jobTitle,
+        status: 'Active',
+        email: account.email,
+      });
+    } catch (insertErr) {
+      if (!isUniqueConstraintError(insertErr)) throw insertErr;
+    }
     return;
   }
 
@@ -1311,24 +1354,31 @@ async function seedAccount(db: Database, account: SeededAccount): Promise<void> 
     const passwordHash = await bcrypt.hash(account.password, 12);
     const now = new Date().toISOString();
 
-    await db.run(
-      `INSERT INTO users
-         (id, email, password_hash, role, full_name, employee_code, is_active, password_changed_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
-      randomUUID(),
-      account.email.toLowerCase(),
-      passwordHash,
-      account.role,
-      account.fullName,
-      account.employeeCode ?? null,
-      now,
-      now,
-      now
-    );
-    await writeSeedHash(db, account.email, passwordHash);
-    await ensureSeededEmployeeRecord(db, account);
-    console.log(`[Database] Seeded ${account.role} account (${account.email})`);
-    return;
+    try {
+      await db.run(
+        `INSERT INTO users
+           (id, email, password_hash, role, full_name, employee_code, is_active, password_changed_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+        randomUUID(),
+        account.email.toLowerCase(),
+        passwordHash,
+        account.role,
+        account.fullName,
+        account.employeeCode ?? null,
+        now,
+        now,
+        now
+      );
+      await writeSeedHash(db, account.email, passwordHash);
+      await ensureSeededEmployeeRecord(db, account);
+      console.log(`[Database] Seeded ${account.role} account (${account.email})`);
+      return;
+    } catch (insertErr) {
+      if (!isUniqueConstraintError(insertErr)) throw insertErr;
+      // Another concurrent serverless instance inserted this account first.
+      await ensureSeededEmployeeRecord(db, account);
+      return;
+    }
   }
 
   const marker = await readSeedHash(db, account.email);
@@ -1383,39 +1433,61 @@ async function seedAccount(db: Database, account: SeededAccount): Promise<void> 
 }
 
 /**
- * Seed/reconcile every canonical account. Safe to call on every startup and
- * on each login request; it performs no work once state is correct.
+ * Run canonical account seeding once per serverless instance, gated behind an
+ * in-memory flag and single-flight lock. If seeding fails transiently, the
+ * flag stays false so a later request can retry.
+ */
+export async function ensureSeededAccountsOnce(db: Database): Promise<void> {
+  if (accountsSeeded) return;
+  await ensureSeededAccounts(db);
+}
+
+/**
+ * Seed/reconcile every canonical account. Idempotent and safe under concurrent
+ * serverless cold starts.
  */
 export async function ensureSeededAccounts(db: Database): Promise<void> {
-  // Set SEED_DEFAULT_ADMIN=false when you want the very first visitor to claim
-  // the workspace through /auth/sign-up instead of using the documented admin.
-  if (process.env.SEED_DEFAULT_ADMIN !== 'false') {
-    await seedAccount(db, SEEDED_ACCOUNTS.admin);
-  }
+  if (seedAccountsLock) return seedAccountsLock;
 
-  if (process.env.SEED_DEMO_ACCOUNTS === 'false') return;
-
-  for (const account of [SEEDED_ACCOUNTS.hr, SEEDED_ACCOUNTS.employee]) {
-    try {
-      await seedAccount(db, account);
-    } catch (seedErr) {
-      // Demo accounts are a convenience; never block startup on one of them.
-      console.error(`[Database] Error seeding demo account ${account.email}:`, seedErr);
+  seedAccountsLock = (async () => {
+    // Set SEED_DEFAULT_ADMIN=false when you want the very first visitor to claim
+    // the workspace through /auth/sign-up instead of using the documented admin.
+    if (process.env.SEED_DEFAULT_ADMIN !== 'false') {
+      await seedAccount(db, SEEDED_ACCOUNTS.admin);
     }
-  }
 
-  for (const account of SEEDED_MANAGER_ACCOUNTS) {
-    try {
-      await seedAccount(db, account);
-    } catch (seedErr) {
-      console.error(`[Database] Error seeding manager account ${account.email}:`, seedErr);
+    if (process.env.SEED_DEMO_ACCOUNTS !== 'false') {
+      for (const account of [SEEDED_ACCOUNTS.hr, SEEDED_ACCOUNTS.employee]) {
+        try {
+          await seedAccount(db, account);
+        } catch (seedErr) {
+          // Demo accounts are a convenience; never block startup on one of them.
+          console.error(`[Database] Error seeding demo account ${account.email}:`, seedErr);
+        }
+      }
+
+      for (const account of SEEDED_MANAGER_ACCOUNTS) {
+        try {
+          await seedAccount(db, account);
+        } catch (seedErr) {
+          console.error(`[Database] Error seeding manager account ${account.email}:`, seedErr);
+        }
+      }
+
+      try {
+        await ensureDepartmentReporting(db);
+      } catch (reportErr) {
+        console.error('[Database] Error linking department managers:', reportErr);
+      }
     }
-  }
+
+    accountsSeeded = true;
+  })();
 
   try {
-    await ensureDepartmentReporting(db);
-  } catch (reportErr) {
-    console.error('[Database] Error linking department managers:', reportErr);
+    await seedAccountsLock;
+  } finally {
+    seedAccountsLock = null;
   }
 }
 

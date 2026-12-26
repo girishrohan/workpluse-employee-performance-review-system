@@ -3,7 +3,7 @@ import { getUserByEmail } from '@/lib/auth/user';
 import { verifyPassword } from '@/lib/auth/password';
 import { createToken } from '@/lib/auth/jwt';
 import { buildSessionPayload, setSession } from '@/lib/auth/session';
-import { getDb, ensureSeededAccounts } from '@/lib/db/client';
+import { getDb, ensureSeededAccountsOnce } from '@/lib/db/client';
 import { isUserRole, roleRedirect } from '@/lib/auth/roles';
 import { recordAuditEvent } from '@/lib/audit/log';
 
@@ -16,18 +16,27 @@ function errorResponse(message: string, code: string, status: number) {
 
 export async function POST(request: NextRequest) {
   try {
-    // 1. Auto-migrate the schema and make sure all seeded accounts exist with
-    //    valid hashes. This also repairs stale legacy hashes so HR/Employee
-    //    can sign in with the documented credentials.
+    // 1. Connect and initialize the database. Schema migration + seeding run
+    //    once per cold start inside getDb() behind a concurrency lock.
+    let db;
     try {
-      await ensureSeededAccounts(await getDb());
-    } catch (seedError) {
-      console.error('[Auth API] Database connection or auto-seeding error during login:', seedError);
+      db = await getDb();
+    } catch (dbInitError) {
+      console.error('[Auth API] Database connection error during login:', dbInitError);
       return errorResponse(
         'The account database is unavailable right now. Please try again in a moment.',
         'DATABASE_UNAVAILABLE',
         503
       );
+    }
+
+    // Best-effort retry only if cold-start account seeding has not completed
+    // in this instance yet. Never block sign-in on a seeding hiccup when the
+    // database itself is reachable.
+    try {
+      await ensureSeededAccountsOnce(db);
+    } catch (seedError) {
+      console.error('[Auth API] Auto-seeding error during login (continuing):', seedError);
     }
 
     // 2. Parse and validate the request body.
@@ -155,7 +164,6 @@ export async function POST(request: NextRequest) {
 
     // Best-effort: last-login marker + audit trail (never blocks sign-in).
     try {
-      const db = await getDb();
       await db.run(`UPDATE users SET last_login_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`, user.id);
     } catch (markErr) {
       console.error('[Auth API] Failed to update last_login_at:', markErr);
