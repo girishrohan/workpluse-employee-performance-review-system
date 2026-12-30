@@ -581,13 +581,15 @@ export async function ensureNotificationsTable(db: Database): Promise<void> {
   await db.run(`
     CREATE TABLE IF NOT EXISTS task_notifications (
       id TEXT PRIMARY KEY,
-      task_id TEXT NOT NULL,
-      task_title TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'task_assigned',
+      task_id TEXT,
+      task_title TEXT,
       recipient_user_id TEXT NOT NULL,
       recipient_role TEXT NOT NULL,
       sender_user_id TEXT,
       sender_name TEXT,
       message TEXT NOT NULL,
+      link TEXT,
       is_read INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       read_at TEXT
@@ -596,6 +598,7 @@ export async function ensureNotificationsTable(db: Database): Promise<void> {
 
   await ensureColumns(db, 'task_notifications', {
     id: 'TEXT',
+    type: "TEXT DEFAULT 'task_assigned'",
     task_id: 'TEXT',
     task_title: 'TEXT',
     recipient_user_id: 'TEXT',
@@ -603,6 +606,7 @@ export async function ensureNotificationsTable(db: Database): Promise<void> {
     sender_user_id: 'TEXT',
     sender_name: 'TEXT',
     message: 'TEXT',
+    link: 'TEXT',
     is_read: "INTEGER DEFAULT 0",
     created_at: 'TEXT',
     read_at: 'TEXT',

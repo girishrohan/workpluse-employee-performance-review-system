@@ -559,6 +559,7 @@ export async function createTask(
   // Create inbound task notification for the assignee.
   try {
     await createNotification(db, {
+      type: 'task_assigned',
       taskId: id,
       taskTitle: title,
       recipientUserId: assignedToUserId,
@@ -566,6 +567,7 @@ export async function createTask(
       senderUserId: session.userId,
       senderName: session.fullName,
       message: `${session.fullName} assigned you a new task: "${title}".`,
+      link: '/tasks',
     });
   } catch (notifErr) {
     console.error('[Tasks] Notification creation failed (non-fatal):', notifErr);
@@ -580,29 +582,139 @@ export async function createTask(
 async function createNotification(
   db: Database,
   input: {
-    taskId: string;
-    taskTitle: string;
+    type?: string;
+    taskId?: string;
+    taskTitle?: string;
     recipientUserId: string;
     recipientRole: string;
-    senderUserId: string;
-    senderName: string;
+    senderUserId?: string;
+    senderName?: string;
     message: string;
+    link?: string;
   }
 ): Promise<void> {
   await ensureNotificationsTable(db);
   const id = randomUUID();
   await db.run(
     `INSERT INTO task_notifications
-       (id, task_id, task_title, recipient_user_id, recipient_role, sender_user_id, sender_name, message, is_read, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+       (id, type, task_id, task_title, recipient_user_id, recipient_role, sender_user_id, sender_name, message, link, is_read, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
     id,
+    input.type ?? 'task_assigned',
+    input.taskId ?? null,
+    input.taskTitle ?? null,
+    input.recipientUserId,
+    input.recipientRole,
+    input.senderUserId ?? null,
+    input.senderName ?? null,
+    input.message,
+    input.link ?? null
+  );
+}
+
+/**
+ * Create a leave request notification for an administrator.
+ */
+export async function createLeaveNotification(
+  db: Database,
+  input: {
+    leaveId: string;
+    leaveType: string;
+    startDate: string;
+    endDate: string;
+    reason: string;
+    recipientUserId: string;
+    senderUserId: string;
+    senderName: string;
+  }
+): Promise<void> {
+  await ensureNotificationsTable(db);
+  const id = randomUUID();
+  await db.run(
+    `INSERT INTO task_notifications
+       (id, type, task_id, task_title, recipient_user_id, recipient_role, sender_user_id, sender_name, message, link, is_read, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+    id,
+    'leave_applied',
+    input.leaveId,
+    input.leaveType,
+    input.recipientUserId,
+    'admin',
+    input.senderUserId,
+    input.senderName,
+    `${input.senderName} applied for ${input.leaveType} leave (${input.startDate} to ${input.endDate}): ${input.reason}`,
+    `/leaves`
+  );
+}
+
+/**
+ * Create a leave decision notification for the requester.
+ */
+export async function createLeaveDecisionNotification(
+  db: Database,
+  input: {
+    leaveId: string;
+    leaveType: string;
+    startDate: string;
+    endDate: string;
+    status: string;
+    note: string | null;
+    recipientUserId: string;
+    senderUserId: string;
+    senderName: string;
+  }
+): Promise<void> {
+  await ensureNotificationsTable(db);
+  const id = randomUUID();
+  const statusLabel = input.status === 'Approved' ? 'approved' : 'rejected';
+  await db.run(
+    `INSERT INTO task_notifications
+       (id, type, task_id, task_title, recipient_user_id, recipient_role, sender_user_id, sender_name, message, link, is_read, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+    id,
+    'leave_decision',
+    input.leaveId,
+    input.leaveType,
+    input.recipientUserId,
+    'employee',
+    input.senderUserId,
+    input.senderName,
+    `Your ${input.leaveType} leave (${input.startDate} to ${input.endDate}) was ${statusLabel}.${input.note ? ' ' + input.note : ''}`,
+    `/leaves`
+  );
+}
+
+/**
+ * Create a task status update notification for the assigner.
+ */
+export async function createTaskStatusNotification(
+  db: Database,
+  input: {
+    taskId: string;
+    taskTitle: string;
+    newStatus: string;
+    recipientUserId: string;
+    senderUserId: string;
+    senderName: string;
+    employeeNote?: string | null;
+  }
+): Promise<void> {
+  await ensureNotificationsTable(db);
+  const id = randomUUID();
+  await db.run(
+    `INSERT INTO task_notifications
+       (id, type, task_id, task_title, recipient_user_id, recipient_role, sender_user_id, sender_name, message, link, is_read, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+    id,
+    'task_status',
     input.taskId,
     input.taskTitle,
     input.recipientUserId,
-    input.recipientRole,
+    'admin',
     input.senderUserId,
     input.senderName,
-    input.message
+    `${input.senderName} updated "${input.taskTitle}" to ${input.newStatus}.${input.employeeNote ? ' Note: ' + input.employeeNote : ''}`,
+    `/tasks`
   );
 }
 
@@ -692,13 +804,15 @@ export async function markAllNotificationsRead(
 
 type TaskNotification = {
   id: string;
-  taskId: string;
-  taskTitle: string;
+  type: string;
+  taskId: string | null;
+  taskTitle: string | null;
   recipientUserId: string;
   recipientRole: string;
   senderUserId: string | null;
   senderName: string | null;
   message: string;
+  link: string | null;
   isRead: boolean;
   createdAt: string | null;
   readAt: string | null;
@@ -706,13 +820,15 @@ type TaskNotification = {
 
 type TaskNotificationRow = {
   id: string;
-  task_id: string;
-  task_title: string;
+  type: string;
+  task_id: string | null;
+  task_title: string | null;
   recipient_user_id: string;
   recipient_role: string;
   sender_user_id: string | null;
   sender_name: string | null;
   message: string;
+  link: string | null;
   is_read: number;
   created_at: string | null;
   read_at: string | null;
@@ -721,6 +837,7 @@ type TaskNotificationRow = {
 function mapNotificationRow(row: TaskNotificationRow): TaskNotification {
   return {
     id: row.id,
+    type: row.type,
     taskId: row.task_id,
     taskTitle: row.task_title,
     recipientUserId: row.recipient_user_id,
@@ -728,6 +845,7 @@ function mapNotificationRow(row: TaskNotificationRow): TaskNotification {
     senderUserId: row.sender_user_id,
     senderName: row.sender_name,
     message: row.message,
+    link: row.link,
     isRead: row.is_read === 1,
     createdAt: row.created_at,
     readAt: row.read_at,
@@ -892,6 +1010,21 @@ export async function updateTask(
         occurredAt: new Date().toISOString(),
         requestOrigin,
       });
+    }
+
+    // Create inbound task status notification for the assigner.
+    try {
+      await createTaskStatusNotification(db, {
+        taskId: row.id,
+        taskTitle: row.title,
+        newStatus: notifyManager.status,
+        recipientUserId: row.assigned_by_manager_id,
+        senderUserId: session.userId,
+        senderName: session.fullName,
+        employeeNote: notifyManager.note,
+      });
+    } catch (notifErr) {
+      console.error('[Tasks] Status notification creation failed (non-fatal):', notifErr);
     }
   }
 

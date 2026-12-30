@@ -3,6 +3,10 @@ import { randomUUID } from 'crypto';
 import { ensureAttendanceTables, getDb, type DbAdapter } from '@/lib/db/client';
 import type { VerifiedSession } from '@/lib/auth/dal';
 import {
+  createLeaveDecisionNotification,
+  createLeaveNotification,
+} from '@/lib/tasks/service';
+import {
   LEAVE_ALLOWANCES,
   LEAVE_TYPES,
   type AdminAttendancePayload,
@@ -812,6 +816,28 @@ export async function applyLeave(
   if (!row) {
     throw new AttendanceError('Leave request could not be saved.', 500, 'SAVE_FAILED');
   }
+
+  // Notify all administrators of the new leave request (best-effort).
+  try {
+    const adminRows = await db.all<{ id: string; full_name: string }[]>(
+      `SELECT id, full_name FROM users WHERE LOWER(role) = 'admin' AND is_active = 1`
+    );
+    for (const admin of adminRows) {
+      await createLeaveNotification(db, {
+        leaveId: row.leave_id,
+        leaveType: row.leave_type,
+        startDate: row.start_date,
+        endDate: row.end_date,
+        reason: row.reason,
+        recipientUserId: admin.id,
+        senderUserId: identity.userId,
+        senderName: identity.employeeName,
+      });
+    }
+  } catch (notifErr) {
+    console.error('[Attendance] Leave notification creation failed (non-fatal):', notifErr);
+  }
+
   return mapLeave(row);
 }
 
@@ -922,6 +948,24 @@ export async function reviewLeave(
   if (!row) {
     throw new AttendanceError('The review could not be saved.', 500, 'SAVE_FAILED');
   }
+
+  // Notify the requester of the leave decision (best-effort).
+  try {
+    await createLeaveDecisionNotification(db, {
+      leaveId: row.leave_id,
+      leaveType: row.leave_type,
+      startDate: row.start_date,
+      endDate: row.end_date,
+      status: input.status,
+      note: note || null,
+      recipientUserId: row.user_id,
+      senderUserId: session.userId,
+      senderName: session.fullName,
+    });
+  } catch (notifErr) {
+    console.error('[Attendance] Leave decision notification creation failed (non-fatal):', notifErr);
+  }
+
   return mapLeave(row);
 }
 

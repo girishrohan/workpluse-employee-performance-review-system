@@ -81,9 +81,11 @@ export function WorkspaceShell({
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifications, setNotifications] = useState<{
     id: string;
-    taskId: string;
-    taskTitle: string;
+    type: string;
+    taskId: string | null;
+    taskTitle: string | null;
     message: string;
+    link: string | null;
     isRead: boolean;
     createdAt: string | null;
   }[]>([]);
@@ -410,7 +412,7 @@ export function WorkspaceShell({
           <div className="topbar-actions">
             <span className={`role-badge role-${role}`}>{ROLE_LABELS[role]}</span>
             <span className="secure-label"><span className="secure-dot" /> Private workspace</span>
-            {(role === 'manager' || role === 'employee' || role === 'hr') && (
+            {(role === 'manager' || role === 'employee' || role === 'hr' || role === 'admin') && (
               <button
                 className="icon-button notification-button"
                 type="button"
@@ -423,7 +425,7 @@ export function WorkspaceShell({
                 )}
               </button>
             )}
-            {notificationsOpen && role !== 'admin' && (
+            {notificationsOpen && (
               <div className="notification-dropdown">
                 <div className="notification-dropdown-header">
                   <span>Notifications</span>
@@ -454,10 +456,16 @@ export function WorkspaceShell({
                       type="button"
                       onClick={() => {
                         markNotificationRead(n.id);
-                        goToTasks();
+                        if (n.link) {
+                          setNotificationsOpen(false);
+                          router.push(n.link);
+                        } else {
+                          setNotificationsOpen(false);
+                          router.push('/tasks');
+                        }
                       }}
                     >
-                      <span className="notification-item-title">{n.taskTitle}</span>
+                      <span className="notification-item-title">{n.taskTitle || n.message}</span>
                       <span className="notification-item-message">{n.message}</span>
                       <span className="notification-item-time">
                         {n.createdAt ? new Date(n.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}
