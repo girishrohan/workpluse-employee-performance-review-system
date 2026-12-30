@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { useSWRConfig } from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import {
   Activity,
   ArrowUpRight,
@@ -159,26 +159,25 @@ export function WorkspaceShell({
   }, [accountOpen]);
 
   // Fetch unread notifications for roles that can receive task assignments.
-  useEffect(() => {
-    let mounted = true;
-    async function fetchNotifications() {
-      try {
-        const res = await fetch(
-          '/api/notifications?unread_only=1&limit=20',
-          { cache: 'no-store' }
-        );
-        if (!res.ok) return;
-        const payload = await res.json();
-        if (!mounted) return;
-        setUnreadCount(Number(payload.unreadCount ?? 0));
-        setNotifications(Array.isArray(payload.notifications) ? payload.notifications : []);
-      } catch {
-        // Silent fail — notifications are a convenience, not critical.
-      }
+  const { data: notificationsData, mutate: mutateNotifications } = useSWR<
+    { notifications: any[]; unreadCount: number },
+    Error
+  >(
+    role === 'admin' || role === 'manager' || role === 'hr' || role === 'employee'
+      ? '/api/notifications?unread_only=1&limit=20'
+      : null,
+    async (url: string) => {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) throw new Error('Failed to fetch notifications');
+      return res.json();
     }
-    fetchNotifications();
-    return () => { mounted = false; };
-  }, []);
+  );
+
+  useEffect(() => {
+    if (!notificationsData) return;
+    setUnreadCount(Number(notificationsData.unreadCount ?? 0));
+    setNotifications(Array.isArray(notificationsData.notifications) ? notificationsData.notifications : []);
+  }, [notificationsData]);
 
   function closeNotification() {
     setNotificationsOpen(false);

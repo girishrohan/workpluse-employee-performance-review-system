@@ -58,6 +58,7 @@ export interface TaskAssignee {
   employeeCode: string | null;
   jobTitle: string;
   department: string | null;
+  role: string | null;
 }
 
 export interface TaskAssigneesPayload {

@@ -255,6 +255,7 @@ async function listDepartmentAssignees(
       employeeCode: row.employee_code ?? null,
       jobTitle: row.job_title ?? 'Team member',
       department: row.department ?? null,
+      role: row.user_role ?? null,
     });
   }
 
@@ -315,6 +316,7 @@ async function listAdminEligibleAssignees(
       employeeCode: row.employee_code ?? null,
       jobTitle: row.job_title ?? 'Team member',
       department: row.department ?? null,
+      role: row.user_role ?? null,
     });
   }
 
@@ -563,7 +565,7 @@ export async function createTask(
       taskId: id,
       taskTitle: title,
       recipientUserId: assignedToUserId,
-      recipientRole: session.role === 'admin' ? 'manager' : 'employee',
+      recipientRole: assignee.role ?? (session.role === 'admin' ? 'manager' : 'employee'),
       senderUserId: session.userId,
       senderName: session.fullName,
       message: `${session.fullName} assigned you a new task: "${title}".`,
@@ -730,6 +732,14 @@ export async function listNotifications(
 
   const clauses: string[] = ['recipient_user_id = ?'];
   const args: (string | null)[] = [session.userId];
+
+  // Also match notifications stored with an employee directory id (fallback
+  // when the assignee had no linked user account at task creation time).
+  const employeeIds = await resolveSessionEmployeeIds(db, session);
+  if (employeeIds.length > 0) {
+    clauses.push(`recipient_user_id IN (${employeeIds.map(() => '?').join(', ')})`);
+    args.push(...employeeIds);
+  }
 
   if (filters.unreadOnly) {
     clauses.push('is_read = 0');

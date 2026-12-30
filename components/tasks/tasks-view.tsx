@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import {
   Archive,
   CalendarClock,
@@ -284,6 +284,8 @@ function ManagerTasks({
     loadJson
   );
 
+  const { mutate: globalMutate } = useSWRConfig();
+
   async function submitTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -334,6 +336,16 @@ function ManagerTasks({
       setEditorOpen(false);
       setEditing(null);
       onRefresh();
+      // Trigger notification bell refetch so the assignee sees the new alert immediately.
+      try {
+        await globalMutate(
+          (key: string) => typeof key === "string" && key.startsWith("/api/notifications"),
+          undefined,
+          { revalidate: true }
+        );
+      } catch {
+        // Silent fail — notifications are a convenience, not critical.
+      }
     } catch {
       onToast({ tone: "error", text: "Network error — please try again." });
     } finally {
