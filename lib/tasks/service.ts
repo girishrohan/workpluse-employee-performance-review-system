@@ -357,8 +357,16 @@ export async function listTasks(
   } else if (session.role === 'manager') {
     if (filters.view === 'received') {
       // Managers viewing tasks assigned TO them (by Admin).
-      clauses.push('t.assigned_to_user_id = ?');
-      args.push(session.userId);
+      // Match by user_id first, then fall back to employee_id for robustness.
+      const receivedClauses = ['t.assigned_to_user_id = ?'];
+      const receivedArgs: (string | null)[] = [session.userId];
+      const managerEmployeeIds = await resolveSessionEmployeeIds(db, session);
+      if (managerEmployeeIds.length > 0) {
+        receivedClauses.push(`t.assigned_to_employee_id IN (${managerEmployeeIds.map(() => '?').join(', ')})`);
+        receivedArgs.push(...managerEmployeeIds);
+      }
+      clauses.push(`(${receivedClauses.join(' OR ')})`);
+      args.push(...receivedArgs);
     } else {
       // Default: managers see every task they assigned.
       clauses.push('t.assigned_by_manager_id = ?');
