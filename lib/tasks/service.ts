@@ -359,13 +359,19 @@ export async function listTasks(
   } else if (session.role === 'manager') {
     if (filters.view === 'received') {
       // Managers viewing tasks assigned TO them (by Admin).
-      // Match by user_id first, then fall back to employee_id for robustness.
+      // Match by user_id first, then fall back to employee_id for robustness
+      // when the task was stored with an employee directory id instead of a
+      // linked user account id. Also match by email as a final fallback.
       const receivedClauses = ['t.assigned_to_user_id = ?'];
       const receivedArgs: (string | null)[] = [session.userId];
       const managerEmployeeIds = await resolveSessionEmployeeIds(db, session);
       if (managerEmployeeIds.length > 0) {
         receivedClauses.push(`t.assigned_to_employee_id IN (${managerEmployeeIds.map(() => '?').join(', ')})`);
         receivedArgs.push(...managerEmployeeIds);
+      }
+      if (session.email) {
+        receivedClauses.push(`LOWER(TRIM(COALESCE(t.assigned_to_email, ''))) = LOWER(TRIM(?))`);
+        receivedArgs.push(session.email);
       }
       clauses.push(`(${receivedClauses.join(' OR ')})`);
       args.push(...receivedArgs);
@@ -530,10 +536,33 @@ export async function createTask(
     }
   }
 
-  // Always store the linked users.id in assigned_to_user_id when available,
-  // so that GET /api/tasks?view=received can match by session.userId.
-  // Only fall back to employeeId when there is no linked user account.
-  const assignedToUserId = assignee.userId ?? assignee.employeeId; // satisfies NOT NULL
+  // Resolve the assignee's users.id for assigned_to_user_id.
+  // If assignee.userId is null (no linked user account found via directory join),
+  // look up the users.id by employee_code or email so that task queries can
+  // match by session.userId on the recipient side.
+  let assignedToUserId = assignee.userId;
+  if (!assignedToUserId && assignee.employeeId) {
+    const userByCode = await db.get<{ id: string }>(
+      'SELECT id FROM users WHERE employee_code IS NOT NULL AND employee_code = ? LIMIT 1',
+      assignee.employeeId
+    );
+    if (userByCode) {
+      assignedToUserId = userByCode.id;
+    } else if (assignee.email) {
+      const userByEmail = await db.get<{ id: string }>(
+        'SELECT id FROM users WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1',
+        assignee.email
+      );
+      if (userByEmail) {
+        assignedToUserId = userByEmail.id;
+      }
+    }
+  }
+  // Final fallback: store employee_id in assigned_to_user_id (will be matched
+  // by assigned_to_employee_id in listTasks when session.employeeCode resolves).
+  if (!assignedToUserId) {
+    assignedToUserId = assignee.employeeId;
+  }
   const assignedToEmail = assignee.email || null;
   const assignedToName = assignee.fullName || 'Employee';
 
@@ -555,16 +584,6 @@ export async function createTask(
     session.userId,
     dueDate,
     priority
-  );
-
-  // Debug log: identity trace for Admin->Manager/HR task assignment
-  console.error(
-    '[Tasks API] createTask identity:',
-    JSON.stringify({
-      actor: { userId: session.userId, email: session.email, role: session.role, employeeCode: session.employeeCode },
-      assignee: { userId: assignee.userId, employeeId: assignee.employeeId, role: assignee.role, email: assignee.email },
-      stored: { assigned_to_user_id: assignedToUserId, assigned_to_employee_id: assignee.employeeId },
-    })
   );
 
   const row = await db.get<TaskJoinRow>(`${TASK_SELECT} WHERE t.id = ?`, id);
@@ -768,6 +787,19 @@ export async function listNotifications(
     args.push(...employeeIds);
   }
 
+  // Also match by user id derived from session.email (covers cases where
+  // session.userId differs from the users.id linked to the employee record).
+  if (session.email) {
+    const userByEmail = await db.get<{ id: string }>(
+      'SELECT id FROM users WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1',
+      session.email
+    );
+    if (userByEmail && userByEmail.id !== session.userId) {
+      clauses.push('recipient_user_id = ?');
+      args.push(userByEmail.id);
+    }
+  }
+
   if (filters.unreadOnly) {
     clauses.push('is_read = 0');
   }
@@ -819,7 +851,17 @@ export async function markNotificationRead(
   if (!row) {
     return { error: 'Notification not found.', status: 404 };
   }
-  if (row.recipient_user_id !== session.userId) {
+  // Verify ownership: match by session.userId or by employee directory ids.
+  const employeeIds = await resolveSessionEmployeeIds(db, session);
+  const isOwner =
+    row.recipient_user_id === session.userId ||
+    employeeIds.includes(row.recipient_user_id) ||
+    (session.email &&
+      (await db.get<{ id: string }>(
+        'SELECT id FROM users WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1',
+        session.email
+      ))?.id === row.recipient_user_id);
+  if (!isOwner) {
     return { error: 'You can only mark your own notifications as read.', status: 403 };
   }
 
@@ -842,11 +884,31 @@ export async function markAllNotificationsRead(
   const db = await getDb();
   await ensureNotificationsTable(db);
 
+  const clauses: string[] = ['recipient_user_id = ?'];
+  const args: (string | null)[] = [session.userId];
+
+  const employeeIds = await resolveSessionEmployeeIds(db, session);
+  if (employeeIds.length > 0) {
+    clauses.push(`recipient_user_id IN (${employeeIds.map(() => '?').join(', ')})`);
+    args.push(...employeeIds);
+  }
+
+  if (session.email) {
+    const userByEmail = await db.get<{ id: string }>(
+      'SELECT id FROM users WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1',
+      session.email
+    );
+    if (userByEmail && userByEmail.id !== session.userId) {
+      clauses.push('recipient_user_id = ?');
+      args.push(userByEmail.id);
+    }
+  }
+
   await db.run(
     `UPDATE task_notifications
        SET is_read = 1, read_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-     WHERE recipient_user_id = ? AND is_read = 0`,
-    session.userId
+      WHERE ${clauses.join(' OR ')} AND is_read = 0`,
+    ...args
   );
 
   return { status: 200 };
