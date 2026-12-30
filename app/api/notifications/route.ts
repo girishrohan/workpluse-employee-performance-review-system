@@ -21,6 +21,14 @@ export async function GET(request: NextRequest) {
       ? Number(searchParams.get('limit'))
       : 50;
 
+    console.error(
+      '[Notifications API] GET request trace:',
+      JSON.stringify({
+        session: { userId: auth.session.userId, email: auth.session.email, role: auth.session.role, employeeCode: auth.session.employeeCode },
+        params: { unreadOnly, limit },
+      })
+    );
+
     const payload = await listNotifications(auth.session, {
       unreadOnly,
       limit,

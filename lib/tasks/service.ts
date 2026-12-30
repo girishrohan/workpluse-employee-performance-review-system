@@ -418,6 +418,20 @@ export async function listTasks(
     ...args
   );
 
+  // Debug log: task list query trace
+  console.error(
+    '[Tasks API] listTasks query trace:',
+    JSON.stringify({
+      session: { userId: session.userId, email: session.email, role: session.role, employeeCode: session.employeeCode },
+      view: filters.view,
+      where: clauses.join(' AND '),
+      args,
+      resultCount: rows.length,
+      resultTaskIds: rows.map((r) => r.id),
+      resultAssignedTo: rows.map((r) => ({ id: r.id, assigned_to_user_id: r.assigned_to_user_id, assigned_to_employee_id: r.assigned_to_employee_id })),
+    })
+  );
+
   const department =
     session.role === 'manager' ? await resolveManagerDepartment(db, session) : null;
 
@@ -516,7 +530,10 @@ export async function createTask(
     }
   }
 
-  const assignedToUserId = assignee.userId || assignee.employeeId; // satisfies NOT NULL
+  // Always store the linked users.id in assigned_to_user_id when available,
+  // so that GET /api/tasks?view=received can match by session.userId.
+  // Only fall back to employeeId when there is no linked user account.
+  const assignedToUserId = assignee.userId ?? assignee.employeeId; // satisfies NOT NULL
   const assignedToEmail = assignee.email || null;
   const assignedToName = assignee.fullName || 'Employee';
 
@@ -538,6 +555,16 @@ export async function createTask(
     session.userId,
     dueDate,
     priority
+  );
+
+  // Debug log: identity trace for Admin->Manager/HR task assignment
+  console.error(
+    '[Tasks API] createTask identity:',
+    JSON.stringify({
+      actor: { userId: session.userId, email: session.email, role: session.role, employeeCode: session.employeeCode },
+      assignee: { userId: assignee.userId, employeeId: assignee.employeeId, role: assignee.role, email: assignee.email },
+      stored: { assigned_to_user_id: assignedToUserId, assigned_to_employee_id: assignee.employeeId },
+    })
   );
 
   const row = await db.get<TaskJoinRow>(`${TASK_SELECT} WHERE t.id = ?`, id);
@@ -754,6 +781,19 @@ export async function listNotifications(
       LIMIT ?`,
     ...args,
     limit
+  );
+
+  // Debug log: notification query trace
+  console.error(
+    '[Notifications API] listNotifications query trace:',
+    JSON.stringify({
+      session: { userId: session.userId, email: session.email, role: session.role, employeeCode: session.employeeCode },
+      employeeIds,
+      where: clauses.join(' AND '),
+      args,
+      resultCount: rows.length,
+      resultNotificationIds: rows.map((r) => ({ id: r.id, recipient_user_id: r.recipient_user_id, type: r.type })),
+    })
   );
 
   const notifications = rows.map(mapNotificationRow);

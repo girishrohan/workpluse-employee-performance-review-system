@@ -22,6 +22,14 @@ export async function GET(request: NextRequest) {
     const dueAfter = searchParams.get('due_after') ?? undefined;
     const view = searchParams.get('view') ?? undefined;
 
+    console.error(
+      '[Tasks API] GET request trace:',
+      JSON.stringify({
+        session: { userId: auth.session.userId, email: auth.session.email, role: auth.session.role, employeeCode: auth.session.employeeCode },
+        params: { status, dueBefore, dueAfter, view },
+      })
+    );
+
     const payload = await listTasks(auth.session, {
       status: (TASK_STATUSES as readonly string[]).includes(status ?? '') ? (status as never) : undefined,
       dueBefore,
@@ -44,6 +52,15 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json().catch(() => ({}));
+
+    console.error(
+      '[Tasks API] POST request trace:',
+      JSON.stringify({
+        session: { userId: auth.session.userId, email: auth.session.email, role: auth.session.role, employeeCode: auth.session.employeeCode },
+        body: { title: body.title, description: body.description, due_date: body.due_date, priority: body.priority, assigned_to_employee_id: body.assigned_to_employee_id, assigned_to_user_id: body.assigned_to_user_id, employee_id: body.employee_id },
+      })
+    );
+
     const result = await createTask(
       auth.session,
       {
