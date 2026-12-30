@@ -158,18 +158,23 @@ export function WorkspaceShell({
     accountMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
   }, [accountOpen]);
 
-  // Fetch unread notifications for roles that can receive task assignments.
+  // Fetch unread notifications for all workspace roles.
+  const canSeeNotifications =
+    role === 'super_admin' || role === 'admin' || role === 'manager' || role === 'hr' || role === 'employee';
   const { data: notificationsData, mutate: mutateNotifications } = useSWR<
     { notifications: any[]; unreadCount: number },
     Error
   >(
-    role === 'admin' || role === 'manager' || role === 'hr' || role === 'employee'
-      ? '/api/notifications?unread_only=1&limit=20'
-      : null,
+    canSeeNotifications ? '/api/notifications?unread_only=1&limit=20' : null,
     async (url: string) => {
       const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) throw new Error('Failed to fetch notifications');
       return res.json();
+    },
+    {
+      refreshInterval: 10000,
+      revalidateOnFocus: true,
+      dedupingInterval: 2000,
     }
   );
 
@@ -187,15 +192,20 @@ export function WorkspaceShell({
     try {
       const res = await fetch('/api/notifications', {
         method: 'PATCH',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ notification_id: notificationId }),
       });
       if (!res.ok) return;
-      const updated = notifications.map((n) =>
-        n.id === notificationId ? { ...n, isRead: true } : n
-      );
+      const body = await res.json().catch(() => ({}));
+      const updated = notifications.filter((n) => n.id !== notificationId);
       setNotifications(updated);
-      setUnreadCount((prev) => Math.max(0, prev - 1));
+      setUnreadCount(
+        typeof body.unreadCount === 'number'
+          ? body.unreadCount
+          : Math.max(0, unreadCount - 1)
+      );
+      await mutateNotifications();
     } catch {
       // Silent fail.
     }
@@ -209,6 +219,7 @@ export function WorkspaceShell({
   function closeNavigation() {
     setMenuOpen(false);
     setAccountOpen(false);
+    setNotificationsOpen(false);
   }
 
   function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
@@ -411,7 +422,7 @@ export function WorkspaceShell({
           <div className="topbar-actions">
             <span className={`role-badge role-${role}`}>{ROLE_LABELS[role]}</span>
             <span className="secure-label"><span className="secure-dot" /> Private workspace</span>
-            {(role === 'manager' || role === 'employee' || role === 'hr' || role === 'admin') && (
+            {canSeeNotifications && (
               <button
                 className="icon-button notification-button"
                 type="button"
@@ -432,6 +443,7 @@ export function WorkspaceShell({
                     try {
                       const res = await fetch('/api/notifications', {
                         method: 'PATCH',
+                        cache: 'no-store',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ mark_all: true }),
                       });
@@ -439,6 +451,7 @@ export function WorkspaceShell({
                         setNotifications([]);
                         setUnreadCount(0);
                         setNotificationsOpen(false);
+                        await mutateNotifications();
                       }
                     } catch {
                       // Silent fail.

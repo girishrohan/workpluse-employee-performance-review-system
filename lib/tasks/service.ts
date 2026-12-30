@@ -158,19 +158,53 @@ async function resolveManagerEmployeeId(db: Database, session: VerifiedSession):
 
 async function resolveSessionEmployeeIds(db: Database, session: VerifiedSession): Promise<string[]> {
   const ids = new Set<string>();
-  if (session.employeeCode) {
+  const code = String(session.employeeCode ?? '').trim();
+  if (code) {
     const rows = await db.all<{ employee_id: string }[]>(
-      'SELECT employee_id FROM employees WHERE employee_code = ?',
-      session.employeeCode
+      'SELECT employee_id FROM employees WHERE employee_code IS NOT NULL AND LOWER(TRIM(employee_code)) = LOWER(TRIM(?))',
+      code
     );
-    for (const r of rows) if (r.employee_id) ids.add(String(r.employee_id));
+    for (const r of rows) if (r.employee_id !== null && r.employee_id !== undefined) ids.add(String(r.employee_id).trim());
   }
-  const rows = await db.all<{ employee_id: string }[]>(
-    `SELECT employee_id FROM employees WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?))`,
-    session.email
-  );
-  for (const r of rows) if (r.employee_id) ids.add(String(r.employee_id));
+  const email = normalizeEmail(session.email);
+  if (email) {
+    const rows = await db.all<{ employee_id: string }[]>(
+      `SELECT employee_id FROM employees WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?))`,
+      email
+    );
+    for (const r of rows) if (r.employee_id !== null && r.employee_id !== undefined) ids.add(String(r.employee_id).trim());
+  }
   return Array.from(ids);
+}
+
+/**
+ * Resolve all normalized recipient keys that belong to the signed-in user:
+ * session.userId, any users.id sharing the same trimmed/lowercased email,
+ * and linked employees.employee_id strings (for legacy fallback rows).
+ */
+async function resolveRecipientKeys(
+  db: Database,
+  session: VerifiedSession
+): Promise<{ userIds: string[]; employeeIds: string[]; allIds: string[] }> {
+  const userIds = new Set<string>();
+  if (session.userId) userIds.add(String(session.userId).trim());
+
+  const email = normalizeEmail(session.email);
+  if (email) {
+    const rows = await db.all<{ id: string }[]>(
+      'SELECT id FROM users WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?))',
+      email
+    );
+    for (const r of rows) if (r.id !== null && r.id !== undefined) userIds.add(String(r.id).trim());
+  }
+
+  const employeeIds = await resolveSessionEmployeeIds(db, session);
+  const allIds = new Set<string>([...userIds, ...employeeIds]);
+  return {
+    userIds: Array.from(userIds),
+    employeeIds,
+    allIds: Array.from(allIds),
+  };
 }
 
 /**
@@ -268,54 +302,56 @@ async function listDepartmentAssignees(
  */
 async function listAdminEligibleAssignees(
   db: Database,
-  session: VerifiedSession
+  _session: VerifiedSession
 ): Promise<TaskAssignee[]> {
   const rows = await db.all<EmployeeDirectoryRow[]>(
     `SELECT
         e.employee_id,
-        e.employee_code,
-        e.employee_name,
-        e.department,
+        COALESCE(NULLIF(TRIM(e.employee_code), ''), NULLIF(TRIM(u.employee_code), '')) AS employee_code,
+        COALESCE(NULLIF(TRIM(e.employee_name), ''), u.full_name) AS employee_name,
+        COALESCE(NULLIF(TRIM(e.department), ''), NULLIF(TRIM(u.department), '')) AS department,
         e.job_title,
         e.status,
-        e.email,
+        COALESCE(NULLIF(TRIM(e.email), ''), u.email) AS email,
         u.id AS user_id,
-        LOWER(u.role) AS user_role,
+        LOWER(TRIM(u.role)) AS user_role,
         u.is_active AS user_is_active,
         u.full_name AS user_full_name,
         u.email AS user_email
-      FROM employees e
-      LEFT JOIN users u
+      FROM users u
+      LEFT JOIN employees e
         ON (
-          (e.employee_code IS NOT NULL AND u.employee_code IS NOT NULL AND u.employee_code = e.employee_code)
+          (e.employee_code IS NOT NULL AND u.employee_code IS NOT NULL AND LOWER(TRIM(u.employee_code)) = LOWER(TRIM(e.employee_code)))
           OR (e.email IS NOT NULL AND LOWER(TRIM(e.email)) = LOWER(TRIM(u.email)))
         )
-      WHERE LOWER(COALESCE(e.status, 'active')) IN ('active', 'on leave')
-        AND (LOWER(u.role) = 'hr' OR LOWER(u.role) = 'manager')
-      ORDER BY e.employee_name COLLATE NOCASE`
+      WHERE COALESCE(u.is_active, 1) = 1
+        AND LOWER(TRIM(u.role)) IN ('hr', 'manager')
+      ORDER BY COALESCE(NULLIF(TRIM(e.employee_name), ''), u.full_name) COLLATE NOCASE`
   );
 
   const seen = new Set<string>();
   const assignees: TaskAssignee[] = [];
 
   for (const row of rows) {
-    const employeeId = String(row.employee_id);
-    if (seen.has(employeeId)) continue;
+    const userId = row.user_id ? String(row.user_id).trim() : null;
+    const employeeId = row.employee_id !== null && row.employee_id !== undefined ? String(row.employee_id).trim() : null;
+    const stableId = userId || employeeId || '';
+    if (!stableId || seen.has(stableId)) continue;
 
-    const name = row.employee_name || row.user_full_name || 'Employee';
-    const email = (row.email || row.user_email || '').trim();
-    if (!name.trim()) continue;
+    const name = String(row.employee_name || row.user_full_name || '').trim();
+    const email = String(row.email || row.user_email || '').trim();
+    if (!name) continue;
 
-    seen.add(employeeId);
+    seen.add(stableId);
     assignees.push({
-      id: employeeId,
-      employeeId,
-      userId: row.user_id ? String(row.user_id) : null,
+      id: employeeId ?? userId!,
+      employeeId: employeeId ?? userId!,
+      userId,
       fullName: name,
       email,
       employeeCode: row.employee_code ?? null,
-      jobTitle: row.job_title ?? 'Team member',
-      department: row.department ?? null,
+      jobTitle: row.job_title ?? (row.user_role === 'hr' ? 'HR partner' : 'Department manager'),
+      department: row.department ?? (row.user_role === 'hr' ? 'Human Resources' : null),
       role: row.user_role ?? null,
     });
   }
@@ -352,22 +388,24 @@ export async function listTasks(
   const clauses: string[] = [];
   const args: (string | null)[] = [];
 
-  if (session.role === 'admin') {
+  const keys = await resolveRecipientKeys(db, session);
+
+  if (session.role === 'admin' || session.role === 'super_admin') {
     // Administrators see the tasks they created (like managers see their own).
-    clauses.push('t.assigned_by_manager_id = ?');
-    args.push(session.userId);
+    clauses.push(`TRIM(t.assigned_by_manager_id) IN (${keys.userIds.map(() => '?').join(', ')})`);
+    args.push(...keys.userIds);
   } else if (session.role === 'manager') {
     if (filters.view === 'received') {
       // Managers viewing tasks assigned TO them (by Admin).
-      // Match by user_id first, then fall back to employee_id for robustness
-      // when the task was stored with an employee directory id instead of a
-      // linked user account id. Also match by email as a final fallback.
-      const receivedClauses = ['t.assigned_to_user_id = ?'];
-      const receivedArgs: (string | null)[] = [session.userId];
-      const managerEmployeeIds = await resolveSessionEmployeeIds(db, session);
-      if (managerEmployeeIds.length > 0) {
-        receivedClauses.push(`t.assigned_to_employee_id IN (${managerEmployeeIds.map(() => '?').join(', ')})`);
-        receivedArgs.push(...managerEmployeeIds);
+      const receivedClauses: string[] = [
+        `TRIM(t.assigned_to_user_id) IN (${keys.allIds.map(() => '?').join(', ')})`,
+      ];
+      const receivedArgs: (string | null)[] = [...keys.allIds];
+      if (keys.employeeIds.length > 0) {
+        receivedClauses.push(
+          `CAST(t.assigned_to_employee_id AS TEXT) IN (${keys.employeeIds.map(() => '?').join(', ')})`
+        );
+        receivedArgs.push(...keys.employeeIds);
       }
       if (session.email) {
         receivedClauses.push(`LOWER(TRIM(COALESCE(t.assigned_to_email, ''))) = LOWER(TRIM(?))`);
@@ -377,21 +415,20 @@ export async function listTasks(
       args.push(...receivedArgs);
     } else {
       // Default: managers see every task they assigned.
-      clauses.push('t.assigned_by_manager_id = ?');
-      args.push(session.userId);
+      clauses.push(`TRIM(t.assigned_by_manager_id) IN (${keys.userIds.map(() => '?').join(', ')})`);
+      args.push(...keys.userIds);
     }
   } else {
-    const employeeIds = await resolveSessionEmployeeIds(db, session);
-    const scopeClauses = ['t.assigned_to_user_id = ?', 'LOWER(TRIM(COALESCE(t.assigned_to_email, \'\'))) = LOWER(TRIM(?))'];
-    const scopeArgs: string[] = [session.userId, session.email];
-    if (employeeIds.length > 0) {
-      scopeClauses.push(`t.assigned_to_employee_id IN (${employeeIds.map(() => '?').join(', ')})`);
-      scopeArgs.push(...employeeIds);
-    }
-    // Also match legacy rows where assigned_to_user_id stored employee_id? unlikely, but safe:
-    if (employeeIds.length > 0) {
-      scopeClauses.push(`t.assigned_to_user_id IN (${employeeIds.map(() => '?').join(', ')})`);
-      scopeArgs.push(...employeeIds);
+    const scopeClauses: string[] = [
+      `TRIM(t.assigned_to_user_id) IN (${keys.allIds.map(() => '?').join(', ')})`,
+      `LOWER(TRIM(COALESCE(t.assigned_to_email, ''))) = LOWER(TRIM(?))`,
+    ];
+    const scopeArgs: string[] = [...keys.allIds, session.email];
+    if (keys.employeeIds.length > 0) {
+      scopeClauses.push(
+        `CAST(t.assigned_to_employee_id AS TEXT) IN (${keys.employeeIds.map(() => '?').join(', ')})`
+      );
+      scopeArgs.push(...keys.employeeIds);
     }
     clauses.push(`(${scopeClauses.join(' OR ')})`);
     args.push(...scopeArgs);
@@ -481,7 +518,7 @@ export async function createTask(
   const db = await getDb();
   await ensureTasksTable(db);
 
-  if (!['manager', 'hr', 'admin'].includes(session.role)) {
+  if (!['super_admin', 'manager', 'hr', 'admin'].includes(session.role)) {
     return { error: 'Only department managers, HR partners, and administrators can assign tasks.', status: 403 };
   }
 
@@ -536,30 +573,27 @@ export async function createTask(
     }
   }
 
-  // Resolve the assignee's users.id for assigned_to_user_id.
-  // If assignee.userId is null (no linked user account found via directory join),
-  // look up the users.id by employee_code or email so that task queries can
-  // match by session.userId on the recipient side.
-  let assignedToUserId = assignee.userId;
-  if (!assignedToUserId && assignee.employeeId) {
+  // Resolve the assignee's canonical users.id for assigned_to_user_id and notifications.
+  let assignedToUserId = assignee.userId ? String(assignee.userId).trim() : null;
+  if (!assignedToUserId && assignee.employeeCode) {
     const userByCode = await db.get<{ id: string }>(
-      'SELECT id FROM users WHERE employee_code IS NOT NULL AND employee_code = ? LIMIT 1',
-      assignee.employeeId
+      'SELECT id FROM users WHERE employee_code IS NOT NULL AND LOWER(TRIM(employee_code)) = LOWER(TRIM(?)) LIMIT 1',
+      assignee.employeeCode
     );
-    if (userByCode) {
-      assignedToUserId = userByCode.id;
-    } else if (assignee.email) {
-      const userByEmail = await db.get<{ id: string }>(
-        'SELECT id FROM users WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1',
-        assignee.email
-      );
-      if (userByEmail) {
-        assignedToUserId = userByEmail.id;
-      }
+    if (userByCode?.id) {
+      assignedToUserId = String(userByCode.id).trim();
     }
   }
-  // Final fallback: store employee_id in assigned_to_user_id (will be matched
-  // by assigned_to_employee_id in listTasks when session.employeeCode resolves).
+  if (!assignedToUserId && assignee.email) {
+    const userByEmail = await db.get<{ id: string }>(
+      'SELECT id FROM users WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1',
+      assignee.email
+    );
+    if (userByEmail?.id) {
+      assignedToUserId = String(userByEmail.id).trim();
+    }
+  }
+  // Final fallback: store employee_id in assigned_to_user_id (matched by employeeIds in listTasks/listNotifications).
   if (!assignedToUserId) {
     assignedToUserId = assignee.employeeId;
   }
@@ -776,60 +810,35 @@ export async function listNotifications(
   const db = await getDb();
   await ensureNotificationsTable(db);
 
-  const clauses: string[] = ['recipient_user_id = ?'];
-  const args: (string | null)[] = [session.userId];
-
-  // Also match notifications stored with an employee directory id (fallback
-  // when the assignee had no linked user account at task creation time).
-  const employeeIds = await resolveSessionEmployeeIds(db, session);
-  if (employeeIds.length > 0) {
-    clauses.push(`recipient_user_id IN (${employeeIds.map(() => '?').join(', ')})`);
-    args.push(...employeeIds);
-  }
-
-  // Also match by user id derived from session.email (covers cases where
-  // session.userId differs from the users.id linked to the employee record).
-  if (session.email) {
-    const userByEmail = await db.get<{ id: string }>(
-      'SELECT id FROM users WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1',
-      session.email
-    );
-    if (userByEmail && userByEmail.id !== session.userId) {
-      clauses.push('recipient_user_id = ?');
-      args.push(userByEmail.id);
-    }
-  }
+  const keys = await resolveRecipientKeys(db, session);
+  const recipientClause = `(${keys.allIds.map(() => 'TRIM(recipient_user_id) = ?').join(' OR ')})`;
+  const whereClauses = [recipientClause];
+  const args: (string | null)[] = [...keys.allIds];
 
   if (filters.unreadOnly) {
-    clauses.push('is_read = 0');
+    whereClauses.push('is_read = 0');
   }
 
   const limit = filters.limit ?? 50;
   const rows = await db.all<TaskNotificationRow[]>(
     `SELECT *
        FROM task_notifications
-      WHERE ${clauses.join(' AND ')}
+      WHERE ${whereClauses.join(' AND ')}
       ORDER BY created_at DESC
       LIMIT ?`,
     ...args,
     limit
   );
 
-  // Debug log: notification query trace
-  console.error(
-    '[Notifications API] listNotifications query trace:',
-    JSON.stringify({
-      session: { userId: session.userId, email: session.email, role: session.role, employeeCode: session.employeeCode },
-      employeeIds,
-      where: clauses.join(' AND '),
-      args,
-      resultCount: rows.length,
-      resultNotificationIds: rows.map((r) => ({ id: r.id, recipient_user_id: r.recipient_user_id, type: r.type })),
-    })
+  const countRow = await db.get<{ cnt: number }>(
+    `SELECT COUNT(*) AS cnt
+       FROM task_notifications
+      WHERE ${recipientClause} AND is_read = 0`,
+    ...keys.allIds
   );
 
   const notifications = rows.map(mapNotificationRow);
-  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const unreadCount = Number(countRow?.cnt ?? 0);
 
   return { notifications, unreadCount };
 }
@@ -851,16 +860,8 @@ export async function markNotificationRead(
   if (!row) {
     return { error: 'Notification not found.', status: 404 };
   }
-  // Verify ownership: match by session.userId or by employee directory ids.
-  const employeeIds = await resolveSessionEmployeeIds(db, session);
-  const isOwner =
-    row.recipient_user_id === session.userId ||
-    employeeIds.includes(row.recipient_user_id) ||
-    (session.email &&
-      (await db.get<{ id: string }>(
-        'SELECT id FROM users WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1',
-        session.email
-      ))?.id === row.recipient_user_id);
+  const keys = await resolveRecipientKeys(db, session);
+  const isOwner = keys.allIds.includes(String(row.recipient_user_id).trim());
   if (!isOwner) {
     return { error: 'You can only mark your own notifications as read.', status: 403 };
   }
@@ -884,31 +885,14 @@ export async function markAllNotificationsRead(
   const db = await getDb();
   await ensureNotificationsTable(db);
 
-  const clauses: string[] = ['recipient_user_id = ?'];
-  const args: (string | null)[] = [session.userId];
-
-  const employeeIds = await resolveSessionEmployeeIds(db, session);
-  if (employeeIds.length > 0) {
-    clauses.push(`recipient_user_id IN (${employeeIds.map(() => '?').join(', ')})`);
-    args.push(...employeeIds);
-  }
-
-  if (session.email) {
-    const userByEmail = await db.get<{ id: string }>(
-      'SELECT id FROM users WHERE email IS NOT NULL AND LOWER(TRIM(email)) = LOWER(TRIM(?)) LIMIT 1',
-      session.email
-    );
-    if (userByEmail && userByEmail.id !== session.userId) {
-      clauses.push('recipient_user_id = ?');
-      args.push(userByEmail.id);
-    }
-  }
+  const keys = await resolveRecipientKeys(db, session);
+  const recipientClause = `(${keys.allIds.map(() => 'TRIM(recipient_user_id) = ?').join(' OR ')})`;
 
   await db.run(
     `UPDATE task_notifications
        SET is_read = 1, read_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-      WHERE ${clauses.join(' OR ')} AND is_read = 0`,
-    ...args
+      WHERE ${recipientClause} AND is_read = 0`,
+    ...keys.allIds
   );
 
   return { status: 200 };
@@ -1006,7 +990,7 @@ export async function updateTask(
   const values: (string | null)[] = [];
   let notifyManager: { status: TaskStatus; note: string | null } | null = null;
 
-  if (session.role === 'employee') {
+  if (session.role === 'employee' || (isAssignee && !isManager)) {
     if (!isAssignee) {
       return { error: 'You can only update tasks assigned to you.', status: 403 };
     }
@@ -1014,7 +998,7 @@ export async function updateTask(
       (field) => (input as Record<string, unknown>)[field] !== undefined
     );
     if (managerOnly) {
-      return { error: 'Employees can only update the status and their notes.', status: 403 };
+      return { error: 'Assignees can only update the status and their notes.', status: 403 };
     }
 
     if (input.status !== undefined) {

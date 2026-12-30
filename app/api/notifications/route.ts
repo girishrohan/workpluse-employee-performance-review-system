@@ -1,68 +1,62 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/auth/api-guard';
-import { listNotifications, markNotificationRead, markAllNotificationsRead } from '@/lib/tasks/service';
+import {
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+} from '@/lib/tasks/service';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-/**
- * Inbound task notifications.
- * - GET: list notifications for the signed-in user (most recent first).
- * - PATCH: mark a single notification as read (body: { notification_id }).
- * - DELETE: mark all notifications as read for the signed-in user.
- */
+const ALL_ROLES = ['super_admin', 'admin', 'hr', 'manager', 'employee'] as const;
+
 export async function GET(request: NextRequest) {
-  const auth = await requireApiUser(['admin', 'hr', 'manager', 'employee']);
+  const auth = await requireApiUser(ALL_ROLES);
   if (auth.response) return auth.response;
 
   try {
     const { searchParams } = new URL(request.url);
-    const unreadOnly = searchParams.get('unread_only') === '1';
-    const limit = searchParams.get('limit')
-      ? Number(searchParams.get('limit'))
-      : 50;
+    const unreadParam = (searchParams.get('unread_only') ?? '').trim().toLowerCase();
+    const unreadOnly = unreadParam === '1' || unreadParam === 'true';
+    const rawLimit = Number(searchParams.get('limit') ?? 20);
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 20;
 
-    console.error(
-      '[Notifications API] GET request trace:',
-      JSON.stringify({
-        session: { userId: auth.session.userId, email: auth.session.email, role: auth.session.role, employeeCode: auth.session.employeeCode },
-        params: { unreadOnly, limit },
-      })
-    );
-
-    const payload = await listNotifications(auth.session, {
-      unreadOnly,
-      limit,
+    const payload = await listNotifications(auth.session, { unreadOnly, limit });
+    return NextResponse.json(payload, {
+      headers: { 'Cache-Control': 'no-store' },
     });
-    return NextResponse.json(payload);
   } catch (error) {
     console.error('[Notifications API] Failed to list notifications:', error);
     return NextResponse.json(
-      { error: 'We could not load your notifications.' },
-      { status: 500 }
+      { error: 'We could not load notifications right now.' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 }
 
 export async function PATCH(request: NextRequest) {
-  const auth = await requireApiUser(['admin', 'hr', 'manager', 'employee']);
+  const auth = await requireApiUser(ALL_ROLES);
   if (auth.response) return auth.response;
 
   try {
     const body = await request.json().catch(() => ({}));
-    const notificationId = body?.notification_id;
-    const markAll = body?.mark_all === true;
-
-    if (markAll) {
+    if (body?.mark_all === true) {
       const result = await markAllNotificationsRead(auth.session);
       if (result.error) {
         return NextResponse.json({ error: result.error }, { status: result.status });
       }
-      return NextResponse.json({ ok: true });
+      const updated = await listNotifications(auth.session, { unreadOnly: true, limit: 20 });
+      return NextResponse.json(
+        { success: true, unreadCount: updated.unreadCount },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
+    const notificationId = String(body?.notification_id ?? body?.id ?? '').trim();
     if (!notificationId) {
       return NextResponse.json(
-        { error: 'notification_id is required.' },
+        { error: 'Provide notification_id or mark_all: true.' },
         { status: 400 }
       );
     }
@@ -71,12 +65,16 @@ export async function PATCH(request: NextRequest) {
     if (result.error) {
       return NextResponse.json({ error: result.error }, { status: result.status });
     }
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    console.error('[Notifications API] Failed to mark notification read:', error);
+    const updated = await listNotifications(auth.session, { unreadOnly: true, limit: 20 });
     return NextResponse.json(
-      { error: 'We could not mark the notification as read.' },
-      { status: 500 }
+      { success: true, unreadCount: updated.unreadCount },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  } catch (error) {
+    console.error('[Notifications API] Failed to update notifications:', error);
+    return NextResponse.json(
+      { error: 'We could not update notifications right now.' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 }

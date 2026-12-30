@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/auth/api-guard';
 import { getTaskAssignees } from '@/lib/tasks/service';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
@@ -10,7 +11,7 @@ export const dynamic = 'force-dynamic';
  * - Administrators: all HR and Manager accounts across departments (no employees).
  */
 export async function GET() {
-  const auth = await requireApiUser(['admin', 'manager', 'hr']);
+  const auth = await requireApiUser(['super_admin', 'admin', 'manager', 'hr']);
   if (auth.response) return auth.response;
 
   try {

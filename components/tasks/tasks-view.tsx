@@ -153,7 +153,8 @@ export function TasksView({ role, fullName }: { role: Role; fullName: string }) 
 
   const { data, error, isLoading, mutate } = useSWR<TasksPayload>(key, loadJson, {
     keepPreviousData: true,
-    revalidateOnFocus: false,
+    revalidateOnFocus: true,
+    refreshInterval: 15000,
   });
 
   if (error && !data) {
@@ -266,13 +267,15 @@ function ManagerTasks({
   const [busy, setBusy] = useState(false);
   const [assigneeSearch, setAssigneeSearch] = useState("");
   const [selectedAssigneeId, setSelectedAssigneeId] = useState<string | null>(null);
-  const [receivedTab, setReceivedTab] = useState(false);
+  const [receivedBusyId, setReceivedBusyId] = useState<string | null>(null);
 
   const {
     data: assigneeData,
     error: assigneeError,
     isLoading: assigneesLoading,
-  } = useSWR<TaskAssigneesPayload>(editorOpen ? "/api/tasks/assignees" : null, loadJson);
+  } = useSWR<TaskAssigneesPayload>(editorOpen ? "/api/tasks/assignees" : null, loadJson, {
+    revalidateOnFocus: false,
+  });
 
   const {
     data: receivedData,
@@ -280,11 +283,45 @@ function ManagerTasks({
     isLoading: receivedLoading,
     mutate: receivedMutate,
   } = useSWR<TasksPayload>(
-    receivedTab ? "/api/tasks?view=received" : null,
-    loadJson
+    includeReceived ? "/api/tasks?view=received" : null,
+    loadJson,
+    {
+      keepPreviousData: true,
+      revalidateOnFocus: true,
+      refreshInterval: 15000,
+    }
   );
 
   const { mutate: globalMutate } = useSWRConfig();
+
+  async function updateReceivedStatus(task: TaskRecord, status: TaskStatus, successText: string) {
+    if (receivedBusyId) return;
+    setReceivedBusyId(task.id);
+    try {
+      const response = await fetch(`/api/tasks/${task.id}`, {
+        method: "PATCH",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        onToast({ tone: "error", text: payload.error || "We couldn't update this task." });
+        return;
+      }
+      onToast({ tone: "success", text: successText });
+      await receivedMutate();
+      await globalMutate(
+        (k: string) => typeof k === "string" && k.startsWith("/api/notifications"),
+        undefined,
+        { revalidate: true }
+      ).catch(() => undefined);
+    } catch {
+      onToast({ tone: "error", text: "Network error — please try again." });
+    } finally {
+      setReceivedBusyId(null);
+    }
+  }
 
   async function submitTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -312,7 +349,9 @@ function ManagerTasks({
     if (!editing && !selectedAssigneeId) {
       onToast({
         tone: "error",
-        text: "Please select an employee from your department.",
+        text: includeReceived
+          ? "Please select an employee from your department."
+          : "Please select an HR or Manager assignee.",
       });
       setBusy(false);
       return;
@@ -335,7 +374,10 @@ function ManagerTasks({
       });
       setEditorOpen(false);
       setEditing(null);
+      setAssigneeSearch("");
+      setSelectedAssigneeId(null);
       onRefresh();
+      if (includeReceived) void receivedMutate();
       // Trigger notification bell refetch so the assignee sees the new alert immediately.
       try {
         await globalMutate(
@@ -431,7 +473,16 @@ function ManagerTasks({
               <span>Due by</span>
               <input type="date" value={dueBefore} onChange={(event) => onDueBefore(event.target.value)} />
             </label>
-            <button className="button button-primary" type="button" onClick={() => { setEditing(null); setEditorOpen(true); }}>
+            <button
+              className="button button-primary"
+              type="button"
+              onClick={() => {
+                setEditing(null);
+                setAssigneeSearch("");
+                setSelectedAssigneeId(null);
+                setEditorOpen(true);
+              }}
+            >
               <Plus size={16} aria-hidden="true" /> Assign task
             </button>
           </div>
@@ -622,14 +673,34 @@ function ManagerTasks({
                             </td>
                             <td data-label="Actions">
                               <div className="row-actions">
-                                <button
-                                  className="icon-button"
-                                  type="button"
-                                  aria-label={`Edit ${task.title}`}
-                                  onClick={() => { setEditing(task); setEditorOpen(true); }}
-                                >
-                                  <Pencil size={15} />
-                                </button>
+                                {task.status !== "completed" && (
+                                  <button
+                                    className="button button-outline button-sm"
+                                    type="button"
+                                    disabled={receivedBusyId === task.id}
+                                    onClick={() =>
+                                      updateReceivedStatus(
+                                        task,
+                                        task.status === "pending" ? "in_progress" : "completed",
+                                        task.status === "pending"
+                                          ? "Marked in progress — admin has been notified."
+                                          : "Task completed — admin has been notified."
+                                      )
+                                    }
+                                  >
+                                    {task.status === "pending" ? "Start" : "Complete"}
+                                  </button>
+                                )}
+                                {task.status === "completed" && (
+                                  <button
+                                    className="button button-outline button-sm"
+                                    type="button"
+                                    disabled={receivedBusyId === task.id}
+                                    onClick={() => updateReceivedStatus(task, "pending", "Task reopened.")}
+                                  >
+                                    Reopen
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -656,8 +727,8 @@ function ManagerTasks({
             <div className="panel-toolbar">
               <div>
                 <p className="eyebrow">{editing ? "EDIT TASK" : "ASSIGN TASK"}</p>
-                <h2>{editing ? "Update task" : "New department task"}</h2>
-                <p>{assigneeData?.department ? `Department: ${assigneeData.department}` : "Pick an employee from your department."}</p>
+                <h2>{editing ? "Update task" : includeReceived ? "New department task" : "Assign task to HR or Manager"}</h2>
+                <p>{assigneeData?.department ? `Department: ${assigneeData.department}` : includeReceived ? "Pick an employee from your department." : "Pick an HR partner or department manager."}</p>
               </div>
               <button className="icon-button" type="button" aria-label="Close form" onClick={() => { setEditorOpen(false); setEditing(null); }}>
                 <X size={18} />

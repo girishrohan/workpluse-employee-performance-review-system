@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireApiUser } from '@/lib/auth/api-guard';
 import { deleteTask, updateTask } from '@/lib/tasks/service';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
 type RouteContext = { params: Promise<{ id: string }> };
 
 /**
@@ -10,7 +13,7 @@ type RouteContext = { params: Promise<{ id: string }> };
  * administrators (the assigner) may edit fields or cancel. Everyone else gets 403/404.
  */
 export async function PATCH(request: NextRequest, context: RouteContext) {
-  const auth = await requireApiUser(['admin', 'manager', 'employee']);
+  const auth = await requireApiUser(['super_admin', 'admin', 'manager', 'employee']);
   if (auth.response) return auth.response;
 
   const { id } = await context.params;

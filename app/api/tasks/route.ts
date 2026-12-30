@@ -3,6 +3,9 @@ import { requireApiUser } from '@/lib/auth/api-guard';
 import { createTask, listTasks } from '@/lib/tasks/service';
 import { TASK_STATUSES } from '@/lib/tasks/types';
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
 /**
  * Department task assignments.
  *
@@ -12,7 +15,7 @@ import { TASK_STATUSES } from '@/lib/tasks/types';
  * their own department.
  */
 export async function GET(request: NextRequest) {
-  const auth = await requireApiUser(['admin', 'manager', 'employee']);
+  const auth = await requireApiUser(['super_admin', 'admin', 'manager', 'employee']);
   if (auth.response) return auth.response;
 
   try {
@@ -36,7 +39,7 @@ export async function GET(request: NextRequest) {
       dueAfter,
       view: (view === 'assigned' || view === 'received') ? view : undefined,
     });
-    return NextResponse.json(payload);
+    return NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     console.error('[Tasks API] Failed to list tasks:', error);
     return NextResponse.json(
@@ -47,7 +50,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireApiUser(['admin', 'manager', 'hr']);
+  const auth = await requireApiUser(['super_admin', 'admin', 'manager', 'hr']);
   if (auth.response) return auth.response;
 
   try {

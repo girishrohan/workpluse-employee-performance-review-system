@@ -3,6 +3,9 @@ import { TasksView } from "@/components/tasks/tasks-view";
 import { requirePageRole } from "@/lib/auth/dal";
 import { pageMetadata } from "@/lib/seo";
 
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
 export const metadata: Metadata = pageMetadata({
   title: "Department tasks",
   description: "Assign, track, and complete department tasks with email updates in WorkPulse.",
