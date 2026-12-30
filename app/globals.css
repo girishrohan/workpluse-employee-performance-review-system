@@ -878,6 +878,95 @@ th, td { white-space: normal; }
 .shift-half-day { border: 1px solid #c9a227; background: #fdfbf0; color: #8a6d1b; }
 .shift-very-short-period { border: 1px solid #c05049; background: #fdf3f2; color: #b3402e; }
 
+/* Notification badge on bell icon */
+.notification-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 18px;
+  height: 18px;
+  background: var(--rose);
+  color: white;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid white;
+  box-sizing: border-box;
+}
+.notification-button { position: relative; }
+
+/* Notification dropdown */
+.notification-dropdown {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  width: 340px;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--navy);
+  box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+}
+.notification-dropdown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid #f2f5f7;
+}
+.notification-dropdown-header span {
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: .3px;
+  text-transform: uppercase;
+  color: var(--navy);
+}
+.notification-empty {
+  padding: 20px;
+  text-align: center;
+  color: #7d8d99;
+  font-size: 12px;
+}
+.notification-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid #f2f5f7;
+  cursor: pointer;
+  background: transparent;
+  transition: background 0.15s ease;
+}
+.notification-item:hover {
+  background: #f7faf9;
+}
+.notification-item:last-child { border-bottom: none; }
+.notification-item-title {
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--navy);
+  margin-bottom: 2px;
+}
+.notification-item-message {
+  font-size: 11px;
+  color: #5d6d79;
+  margin-bottom: 4px;
+  display: block;
+}
+.notification-item-time {
+  font-size: 10px;
+  color: #8a99a5;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
 /* Today + balances ------------------------------------------------------- */
 .today-card .panel-toolbar, .balances-card .panel-toolbar { padding-bottom: 12px; }
 .today-body { padding: 0 20px 18px; }

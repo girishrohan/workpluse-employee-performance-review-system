@@ -230,12 +230,26 @@ export async function POST(request: NextRequest) {
       if (ends_on < starts_on) return err("End date must be after start date.");
       if (!["Draft","Active"].includes(status)) return err("Invalid status.");
 
-      const id = randomUUID();
-      await db.run(
-        `INSERT INTO performance_periods (period_id, name, starts_on, ends_on, status, cycle_type, duration_days, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        id, name, starts_on, ends_on, status, cycle_type, duration_days, nowIso()
-      );
+      const cols = await db.all<{ name: string; type: string }[]>("PRAGMA table_info(performance_periods)");
+      const periodIdCol = cols.find((c) => c.name === "period_id");
+      const isIntegerPk = /^INT/i.test(String(periodIdCol?.type ?? ""));
+      const createdAt = nowIso();
+      let id: string;
+      if (isIntegerPk) {
+        const res = await db.run(
+          `INSERT INTO performance_periods (name, start_date, end_date, status, cycle_type, duration_days, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          name, starts_on, ends_on, status, cycle_type, duration_days, createdAt
+        );
+        id = String(res.lastID);
+      } else {
+        id = randomUUID();
+        await db.run(
+          `INSERT INTO performance_periods (period_id, name, start_date, end_date, status, cycle_type, duration_days, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, name, starts_on, ends_on, status, cycle_type, duration_days, createdAt
+        );
+      }
 
       // Auto-sync participants for the new cycle (seeds default scores)
       const syncResult = await syncParticipants(db, id, { id: auth.session.userId, role: auth.session.role })
@@ -397,8 +411,8 @@ export async function POST(request: NextRequest) {
       const award = String(body.award || "none");
 
       if (!participantId) return err("participant_id is required");
-      if (adminScore === null || adminScore < 1 || adminScore > 100 || !Number.isInteger(adminScore)) {
-        return err("Final score must be an integer between 1 and 100.");
+      if (adminScore === null || adminScore < 0 || adminScore > 100 || !Number.isInteger(adminScore)) {
+        return err("Final score must be an integer between 0 and 100.");
       }
       if (!adminAdvice) {
         return err("Improvement advice is required.");
@@ -406,8 +420,12 @@ export async function POST(request: NextRequest) {
       if (!["promote", "keep_current", "needs_coaching"].includes(promotionDecision)) {
         return err("Invalid promotion decision.");
       }
-      if (promotionDecision === "promote" && (!promotedRole || !promotedTitle)) {
-        return err("Role and title are required when promoting.");
+      const allowedPromotionRoles = ["employee", "manager", "hr", "admin", "super_admin"];
+      if (promotionDecision === "promote" && !promotedTitle) {
+        return err("A new title is required when promoting.");
+      }
+      if (promotionDecision === "promote" && promotedRole && !allowedPromotionRoles.includes(promotedRole)) {
+        return err("Invalid promotion role. Choose employee, manager, hr, or admin.");
       }
       if (!["none", "employee_of_the_month", "employee_of_the_year", "manager_of_the_month", "manager_of_the_year"].includes(award)) {
         return err("Invalid award.");
@@ -426,16 +444,18 @@ export async function POST(request: NextRequest) {
         adminScore, adminAdvice, promotionDecision, promotedRole, promotedTitle, award, participantId
       );
 
-      // If promoting, update the employee's role and title
+      // If promoting, update the employee's title and (when a valid role is given) account role
       if (promotionDecision === "promote") {
         await db.run(
-          `UPDATE employees SET job_title = ? WHERE employee_id = ?`,
+          `UPDATE employees SET job_title = ? WHERE CAST(employee_id AS TEXT) = CAST(? AS TEXT)`,
           promotedTitle, participant.employee_id
         );
-        await db.run(
-          `UPDATE users SET role = ? WHERE employee_code = ?`,
-          promotedRole, participant.employee_code
-        );
+        if (promotedRole && participant.employee_code) {
+          await db.run(
+            `UPDATE users SET role = ? WHERE employee_code = ?`,
+            promotedRole, participant.employee_code
+          );
+        }
       }
 
       await writeAudit(db, {

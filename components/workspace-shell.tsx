@@ -7,6 +7,7 @@ import { useSWRConfig } from "swr";
 import {
   Activity,
   ArrowUpRight,
+  Bell,
   Briefcase,
   CalendarDays,
   ChevronDown,
@@ -76,6 +77,16 @@ export function WorkspaceShell({
   const [accountOpen, setAccountOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notifications, setNotifications] = useState<{
+    id: string;
+    taskId: string;
+    taskTitle: string;
+    message: string;
+    isRead: boolean;
+    createdAt: string | null;
+  }[]>([]);
   const accountRef = useRef<HTMLDivElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -144,6 +155,55 @@ export function WorkspaceShell({
     if (!accountOpen) return;
     accountMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
   }, [accountOpen]);
+
+  // Fetch unread notifications for roles that can receive task assignments.
+  useEffect(() => {
+    let mounted = true;
+    async function fetchNotifications() {
+      try {
+        const res = await fetch(
+          '/api/notifications?unread_only=1&limit=20',
+          { cache: 'no-store' }
+        );
+        if (!res.ok) return;
+        const payload = await res.json();
+        if (!mounted) return;
+        setUnreadCount(Number(payload.unreadCount ?? 0));
+        setNotifications(Array.isArray(payload.notifications) ? payload.notifications : []);
+      } catch {
+        // Silent fail — notifications are a convenience, not critical.
+      }
+    }
+    fetchNotifications();
+    return () => { mounted = false; };
+  }, []);
+
+  function closeNotification() {
+    setNotificationsOpen(false);
+  }
+
+  async function markNotificationRead(notificationId: string) {
+    try {
+      const res = await fetch('/api/notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notification_id: notificationId }),
+      });
+      if (!res.ok) return;
+      const updated = notifications.map((n) =>
+        n.id === notificationId ? { ...n, isRead: true } : n
+      );
+      setNotifications(updated);
+      setUnreadCount((prev) => Math.max(0, prev - 1));
+    } catch {
+      // Silent fail.
+    }
+  }
+
+  async function goToTasks() {
+    setNotificationsOpen(false);
+    router.push('/tasks');
+  }
 
   function closeNavigation() {
     setMenuOpen(false);
@@ -350,6 +410,63 @@ export function WorkspaceShell({
           <div className="topbar-actions">
             <span className={`role-badge role-${role}`}>{ROLE_LABELS[role]}</span>
             <span className="secure-label"><span className="secure-dot" /> Private workspace</span>
+            {(role === 'manager' || role === 'employee' || role === 'hr') && (
+              <button
+                className="icon-button notification-button"
+                type="button"
+                aria-label={unreadCount > 0 ? `${unreadCount} unread notifications` : 'Notifications'}
+                onClick={() => setNotificationsOpen((open) => !open)}
+              >
+                <Bell size={16} aria-hidden="true" />
+                {unreadCount > 0 && (
+                  <span className="notification-badge">{unreadCount}</span>
+                )}
+              </button>
+            )}
+            {notificationsOpen && role !== 'admin' && (
+              <div className="notification-dropdown">
+                <div className="notification-dropdown-header">
+                  <span>Notifications</span>
+                  <button className="button button-outline button-sm" type="button" onClick={async () => {
+                    try {
+                      const res = await fetch('/api/notifications', {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ mark_all: true }),
+                      });
+                      if (res.ok) {
+                        setNotifications([]);
+                        setUnreadCount(0);
+                        setNotificationsOpen(false);
+                      }
+                    } catch {
+                      // Silent fail.
+                    }
+                  }}>Mark all read</button>
+                </div>
+                {notifications.length === 0 ? (
+                  <p className="notification-empty">No new notifications.</p>
+                ) : (
+                  notifications.map((n) => (
+                    <button
+                      key={n.id}
+                      className="notification-item"
+                      type="button"
+                      onClick={() => {
+                        markNotificationRead(n.id);
+                        goToTasks();
+                      }}
+                    >
+                      <span className="notification-item-title">{n.taskTitle}</span>
+                      <span className="notification-item-message">{n.message}</span>
+                      <span className="notification-item-time">
+                        {n.createdAt ? new Date(n.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
             <Link className="help-link" href="/settings">Settings <ArrowUpRight size={14} aria-hidden="true" /></Link>
           </div>
         </header>

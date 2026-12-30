@@ -28,8 +28,9 @@ export function mapTemplate(row: DbRow): ReviewTemplate {
 }
 
 export function mapParticipant(row: DbRow): ReviewParticipant {
+  const resolvedId = row.participant_id ?? row.id;
   return {
-    id: row.id ? String(row.id) : randomUUID(),
+    id: resolvedId ? String(resolvedId) : '',
     cycle_id: row.cycle_id ? String(row.cycle_id) : "",
     employee_id: String(row.employee_id),
     employee_name: String(row.employee_name ?? row.full_name ?? "Employee"),
@@ -170,19 +171,21 @@ export async function syncParticipants(db: Database, cycleId: string, actor: { i
 }
 
 export async function listParticipants(db: Database, cycleId: string, scope?: { isWide: boolean; employeeIds: string[] }) {
-  const args: SqlParam[] = [cycleId];
-  let where = "WHERE e.status NOT IN ('inactive', 'terminated')";
+  const args: SqlParam[] = [String(cycleId)];
+  let where = "WHERE LOWER(COALESCE(e.status, 'active')) NOT IN ('inactive', 'terminated')";
   if (scope && !scope.isWide) {
     if (!scope.employeeIds.length) return [];
-    where += ` AND e.employee_id IN (${scope.employeeIds.map(() => "?").join(",")})`;
-    args.push(...scope.employeeIds);
+    where += ` AND CAST(e.employee_id AS TEXT) IN (${scope.employeeIds.map(() => "?").join(",")})`;
+    args.push(...scope.employeeIds.map(String));
   }
   const rows = await db.all<DbRow[]>(
     `SELECT e.employee_id, e.employee_name, e.employee_code, e.department, e.manager_employee_id, e.email as employee_email, e.job_title, u.role,
        p.id as participant_id, p.cycle_id, p.status, p.current_stage, p.self_submitted_at, p.peer_submitted_at, p.manager_submitted_at, p.skip_level_submitted_at, p.hr_signed_off_at, p.released_at, p.acknowledged_at, p.final_score, p.outcome_tag, p.outcome_note, p.admin_score, p.admin_advice, p.promotion_decision, p.promoted_role, p.promoted_title, p.manager_score, p.manager_advice, p.award, p.created_at, p.updated_at
        FROM employees e
        LEFT JOIN users u ON u.employee_code = e.employee_code
-       LEFT JOIN review_participants p ON p.employee_id = e.employee_id AND p.cycle_id = ?
+       LEFT JOIN review_participants p
+         ON CAST(p.employee_id AS TEXT) = CAST(e.employee_id AS TEXT)
+        AND CAST(p.cycle_id AS TEXT) = CAST(? AS TEXT)
       ${where}
       ORDER BY e.department ASC, e.employee_name ASC`, ...args
   );
@@ -192,7 +195,8 @@ export async function listParticipants(db: Database, cycleId: string, scope?: { 
 export async function getParticipant(db: Database, participantId: string) {
   const row = await db.get<DbRow>(
     `SELECT p.*, e.employee_name, e.employee_code, e.department, e.manager_employee_id
-       FROM review_participants p LEFT JOIN employees e ON e.employee_id = p.employee_id
+       FROM review_participants p
+       LEFT JOIN employees e ON CAST(e.employee_id AS TEXT) = CAST(p.employee_id AS TEXT)
       WHERE p.id = ?`, participantId
   );
   return row ? mapParticipant(row) : null;

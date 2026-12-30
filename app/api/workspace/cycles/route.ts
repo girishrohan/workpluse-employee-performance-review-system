@@ -71,17 +71,29 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'The end date must be on or after the start date.' }, { status: 400 });
     }
     
-    const id = randomUUID();
+    const cols = await db.all<{ name: string; type: string }[]>('PRAGMA table_info(performance_periods)');
+    const periodIdCol = cols.find((c) => c.name === 'period_id');
+    const isIntegerPk = /^INT/i.test(String(periodIdCol?.type ?? ''));
     const createdAt = new Date().toISOString();
     const normalized = normalizeConfig(config ?? defaultConfig());
-    
-    await db.run(`
-      INSERT INTO performance_periods (period_id, name, start_date, end_date, status, cycle_type, template_id, config_json, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `, id, name, starts_on, ends_on, status || 'Draft', normalized.cycle_type, normalized.template_id, toJson(normalized), createdAt);
-    
-    const cycle = await db.get<any>('SELECT period_id as id, name, start_date as starts_on, end_date as ends_on, status, cycle_type, template_id, config_json, created_at FROM performance_periods WHERE period_id = ?', id);
-    return NextResponse.json({ cycle: { ...cycle, config: normalized } }, { status: 201 });
+
+    let id: string;
+    if (isIntegerPk) {
+      const res = await db.run(`
+        INSERT INTO performance_periods (name, start_date, end_date, status, cycle_type, template_id, config_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `, name, starts_on, ends_on, status || 'Draft', normalized.cycle_type, normalized.template_id, toJson(normalized), createdAt);
+      id = String(res.lastID);
+    } else {
+      id = randomUUID();
+      await db.run(`
+        INSERT INTO performance_periods (period_id, name, start_date, end_date, status, cycle_type, template_id, config_json, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `, id, name, starts_on, ends_on, status || 'Draft', normalized.cycle_type, normalized.template_id, toJson(normalized), createdAt);
+    }
+
+    const cycle = await db.get<any>('SELECT period_id as id, name, start_date as starts_on, end_date as ends_on, status, cycle_type, template_id, config_json, created_at FROM performance_periods WHERE CAST(period_id AS TEXT) = CAST(? AS TEXT)', id);
+    return NextResponse.json({ cycle: { ...cycle, id: String(cycle.id), config: normalized } }, { status: 201 });
   } catch (error) {
     console.error('Create cycle error:', error);
     return NextResponse.json({ error: 'Failed to create cycle' }, { status: 500 });

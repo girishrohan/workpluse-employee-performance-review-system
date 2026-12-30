@@ -92,4 +92,5 @@ export interface TaskFilters {
   status?: TaskStatus;
   dueBefore?: string;
   dueAfter?: string;
+  view?: 'assigned' | 'received';
 }

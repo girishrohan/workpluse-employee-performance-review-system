@@ -177,6 +177,20 @@ function resolveDatabaseTarget(): { url: string; authToken?: string } {
   return { url: `file:${targetPath.replace(/\\/g, '/')}` };
 }
 
+export function isTursoAuthError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const message = err.message || '';
+  const code = 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
+  const status = 'status' in err ? Number((err as { status?: unknown }).status) : NaN;
+  const causeMsg = err.cause instanceof Error ? err.cause.message : String(err.cause ?? '');
+  return (
+    status === 401 ||
+    /HTTP status 401|\b401\b|unauthorized|invalid.*token/i.test(
+      `${message} ${code} ${causeMsg}`
+    )
+  );
+}
+
 export async function getDb(): Promise<DbAdapter> {
   if (dbInstance) return dbInstance;
 
@@ -220,13 +234,7 @@ export async function getDb(): Promise<DbAdapter> {
     return initialized;
   } catch (err) {
     dbInitLock = null;
-    const message = err instanceof Error ? err.message : String(err);
-    const isAuthError =
-      err instanceof Error &&
-      (message.includes('HTTP status 401') ||
-        message.includes('401') ||
-        err.name === 'LibsqlError');
-    if (isAuthError) {
+    if (isTursoAuthError(err)) {
       console.error(
         '[Database] Turso authentication failed (HTTP 401). TURSO_AUTH_TOKEN is likely invalid, expired, or mismatched with TURSO_DATABASE_URL. Verify both values in your Vercel environment variables (do not print the token itself).'
       );
@@ -555,7 +563,63 @@ export async function autoMigrateSchema(db: Database): Promise<void> {
     console.error('[Database] Default review score seeding failed:', seedMigErr);
   }
 
+  // 12. Inbound task notifications table (task assignment alerts).
+  try {
+    await ensureNotificationsTable(db);
+  } catch (notifMigErr) {
+    console.error('[Database] Notifications schema migration failed:', notifMigErr);
+  }
+
   await migrateEmployeeRoster(db);
+}
+
+/**
+ * Create (or repair) the inbound task notifications table.
+ * Safe to call repeatedly (`IF NOT EXISTS` + column repair).
+ */
+export async function ensureNotificationsTable(db: Database): Promise<void> {
+  await db.run(`
+    CREATE TABLE IF NOT EXISTS task_notifications (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      task_title TEXT NOT NULL,
+      recipient_user_id TEXT NOT NULL,
+      recipient_role TEXT NOT NULL,
+      sender_user_id TEXT,
+      sender_name TEXT,
+      message TEXT NOT NULL,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      read_at TEXT
+    )
+  `);
+
+  await ensureColumns(db, 'task_notifications', {
+    id: 'TEXT',
+    task_id: 'TEXT',
+    task_title: 'TEXT',
+    recipient_user_id: 'TEXT',
+    recipient_role: 'TEXT',
+    sender_user_id: 'TEXT',
+    sender_name: 'TEXT',
+    message: 'TEXT',
+    is_read: "INTEGER DEFAULT 0",
+    created_at: 'TEXT',
+    read_at: 'TEXT',
+  });
+
+  const indexStatements = [
+    'CREATE INDEX IF NOT EXISTS idx_task_notifications_recipient ON task_notifications(recipient_user_id)',
+    'CREATE INDEX IF NOT EXISTS idx_task_notifications_recipient_unread ON task_notifications(recipient_user_id, is_read)',
+    'CREATE INDEX IF NOT EXISTS idx_task_notifications_created_at ON task_notifications(created_at DESC)',
+  ];
+  for (const statement of indexStatements) {
+    try {
+      await db.run(statement);
+    } catch (indexErr) {
+      console.error('[Database] Notification index notice:', indexErr);
+    }
+  }
 }
 
 /**
@@ -768,6 +832,7 @@ export async function ensureAttendanceTables(db: Database): Promise<void> {
       face_confidence REAL,
       notes TEXT,
       created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
       UNIQUE (user_id, work_date)
     )
   `);
@@ -813,6 +878,7 @@ export async function ensureAttendanceTables(db: Database): Promise<void> {
     face_confidence: 'REAL',
     notes: 'TEXT',
     created_at: 'TEXT',
+    updated_at: 'TEXT',
   });
   await ensureColumns(db, 'leave_requests', {
     user_id: 'TEXT',
@@ -1017,7 +1083,7 @@ export async function ensureSystemTables(db: Database): Promise<void> {
 
 async function ensureColumns(
   db: Database,
-  table: 'attendance' | 'leave_requests' | 'tasks',
+  table: 'attendance' | 'leave_requests' | 'tasks' | 'task_notifications',
   columns: Record<string, string>
 ): Promise<void> {
   try {

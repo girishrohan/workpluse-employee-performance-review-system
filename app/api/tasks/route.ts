@@ -20,11 +20,13 @@ export async function GET(request: NextRequest) {
     const status = searchParams.get('status') ?? undefined;
     const dueBefore = searchParams.get('due_before') ?? undefined;
     const dueAfter = searchParams.get('due_after') ?? undefined;
+    const view = searchParams.get('view') ?? undefined;
 
     const payload = await listTasks(auth.session, {
       status: (TASK_STATUSES as readonly string[]).includes(status ?? '') ? (status as never) : undefined,
       dueBefore,
       dueAfter,
+      view: (view === 'assigned' || view === 'received') ? view : undefined,
     });
     return NextResponse.json(payload);
   } catch (error) {

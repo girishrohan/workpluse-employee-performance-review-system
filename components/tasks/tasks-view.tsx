@@ -3,10 +3,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import useSWR from "swr";
 import {
+  Archive,
   CalendarClock,
   CheckCircle2,
   CircleAlert,
   ClipboardList,
+  Clock3,
+  Inbox,
   ListChecks,
   Loader2,
   Pencil,
@@ -244,12 +247,23 @@ function ManagerTasks({
   const [busy, setBusy] = useState(false);
   const [assigneeSearch, setAssigneeSearch] = useState("");
   const [selectedAssigneeId, setSelectedAssigneeId] = useState<string | null>(null);
+  const [receivedTab, setReceivedTab] = useState(false);
 
   const {
     data: assigneeData,
     error: assigneeError,
     isLoading: assigneesLoading,
   } = useSWR<TaskAssigneesPayload>(editorOpen ? "/api/tasks/assignees" : null, loadJson);
+
+  const {
+    data: receivedData,
+    error: receivedError,
+    isLoading: receivedLoading,
+    mutate: receivedMutate,
+  } = useSWR<TasksPayload>(
+    receivedTab ? "/api/tasks?view=received" : null,
+    loadJson
+  );
 
   async function submitTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -328,6 +342,9 @@ function ManagerTasks({
     }
   }
 
+  const receivedTasks = receivedData?.tasks ?? [];
+  const receivedSummary = summarize(receivedTasks, receivedData?.today ?? "");
+
   return (
     <>
       <section className="metric-grid" aria-label="Task metrics">
@@ -364,8 +381,8 @@ function ManagerTasks({
       <section className="panel">
         <div className="panel-toolbar">
           <div>
-            <h2>Assigned tasks</h2>
-            <p>{data?.department ? `${data.department} · assigned by ${fullName}` : "Tasks you assigned"}</p>
+            <h2>Department tasks</h2>
+            <p>{data?.department ? `${data.department} · tasks you assigned` : "Tasks you assigned to your department"}</p>
           </div>
           <div className="tasks-toolbar-actions">
             <button className="button button-outline button-sm" type="button" onClick={onRefresh}>
@@ -469,6 +486,135 @@ function ManagerTasks({
             <h3>No tasks yet</h3>
             <p>Assign the first task to one of your department employees.</p>
           </div>
+        )}
+      </section>
+
+      {/* Assigned by Admin section for managers */}
+      <section className="panel">
+        <div className="panel-toolbar">
+          <div>
+            <h2>Assigned by Admin</h2>
+            <p>Tasks assigned to you by the workspace administrator.</p>
+          </div>
+          <div className="tasks-toolbar-actions">
+            <button className="button button-outline button-sm" type="button" onClick={() => receivedMutate()}>
+              <RefreshCw size={14} /> Refresh
+            </button>
+          </div>
+        </div>
+
+        {receivedLoading ? (
+          <div className="loading-panel" role="status">Loading assigned tasks…</div>
+        ) : receivedError ? (
+          <div className="data-error" role="alert">
+            <strong>Could not load assigned tasks.</strong>
+            <span>{(receivedError as Error).message}</span>
+          </div>
+        ) : (
+          <>
+            <div className="metric-grid" aria-label="Assigned task metrics">
+              <TaskMetric
+                label="Total assigned"
+              value={String(receivedSummary.total)}
+              foot={`${receivedSummary.inProgress} in progress · ${receivedSummary.total - receivedSummary.inProgress - receivedSummary.completed} pending`}
+              icon={<Inbox size={18} />}
+              accent="amber"
+            />
+            <TaskMetric
+              label="Pending"
+              value={String(receivedSummary.total - receivedSummary.inProgress - receivedSummary.completed - receivedSummary.overdue)}
+              foot="Not yet started"
+              icon={<Clock3 size={18} />}
+              accent="plum"
+            />
+            <TaskMetric
+              label="In progress"
+              value={String(receivedSummary.inProgress)}
+              foot="Being worked on"
+              icon={<Timer size={18} />}
+              accent="teal"
+            />
+            <TaskMetric
+              label="Completed"
+              value={String(receivedSummary.completed)}
+              foot="Finished tasks"
+              icon={<CheckCircle2 size={18} />}
+              accent="navy"
+            />
+          </div>
+{receivedTasks.length ? (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>TASK</th>
+                    <th>ASSIGNER</th>
+                    <th>PRIORITY</th>
+                    <th>DUE</th>
+                    <th>STATUS</th>
+                    <th><span className="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {receivedTasks.map((task) => {
+                    const badge = dueBadge(task, receivedData?.today ?? task.dueDate);
+                    return (
+                      <tr key={task.id}>
+                        <td data-label="Task">
+                          <div className="task-title-cell">
+                            <strong>{task.title}</strong>
+                            {task.description && <small>{task.description}</small>}
+                          </div>
+                        </td>
+                        <td data-label="Assigner">
+                          <div className="person-cell">
+                            <span className="person-avatar">{initials(task.assignedByName)}</span>
+                            <span>
+                              <strong>{task.assignedByName}</strong>
+                              <small>Admin</small>
+                            </span>
+                          </div>
+                        </td>
+                        <td data-label="Priority">
+                          <span className={`priority-chip ${priorityTone(task.priority)}`}>
+                            {TASK_PRIORITY_LABELS[task.priority]}
+                          </span>
+                        </td>
+                        <td data-label="Due">
+                          <div className="due-cell">
+                            <span>{formatDate(task.dueDate)}</span>
+                            <span className={`due-badge ${badge.className}`}>{badge.text}</span>
+                          </div>
+                        </td>
+                        <td data-label="Status">
+                          <span className={`status-pill ${statusTone(task.status)}`}><i />{TASK_STATUS_LABELS[task.status]}</span>
+                        </td>
+                        <td data-label="Actions">
+                          <div className="row-actions">
+                            <button
+                              className="icon-button"
+                              type="button"
+                              aria-label={`Edit ${task.title}`}
+                              onClick={() => { setEditing(task); setEditorOpen(true); }}
+                            >
+                              <Pencil size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="empty-state">
+              <span className="empty-state-icon"><Inbox size={19} /></span>
+              <h3>No assigned tasks</h3>
+              <p>Tasks assigned to you by the administrator will appear here.</p>
+            </div>
+          )}
+        </>
         )}
       </section>
 
@@ -701,8 +847,8 @@ function EmployeeTasks({
       <section className="panel">
         <div className="panel-toolbar">
           <div>
-            <h2>My tasks</h2>
-            <p>Assigned by your department manager</p>
+            <h2>Assigned by Manager</h2>
+            <p>Tasks assigned to you by your department manager.</p>
           </div>
         </div>
 

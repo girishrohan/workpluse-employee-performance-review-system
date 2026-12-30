@@ -3,7 +3,7 @@ import { getUserByEmail } from '@/lib/auth/user';
 import { verifyPassword } from '@/lib/auth/password';
 import { createToken } from '@/lib/auth/jwt';
 import { buildSessionPayload, setSession } from '@/lib/auth/session';
-import { getDb, ensureSeededAccountsOnce } from '@/lib/db/client';
+import { getDb, ensureSeededAccountsOnce, isTursoAuthError } from '@/lib/db/client';
 import { isUserRole, roleRedirect } from '@/lib/auth/roles';
 import { recordAuditEvent } from '@/lib/audit/log';
 
@@ -23,6 +23,13 @@ export async function POST(request: NextRequest) {
       db = await getDb();
     } catch (dbInitError) {
       console.error('[Auth API] Database connection error during login:', dbInitError);
+      if (isTursoAuthError(dbInitError)) {
+        return errorResponse(
+          'Database authentication failed (HTTP 401). TURSO_AUTH_TOKEN is invalid, expired, or mismatched with TURSO_DATABASE_URL. Update the token and redeploy.',
+          'TURSO_AUTH_FAILED',
+          401
+        );
+      }
       return errorResponse(
         'The account database is unavailable right now. Please try again in a moment.',
         'DATABASE_UNAVAILABLE',
@@ -71,6 +78,13 @@ export async function POST(request: NextRequest) {
       user = await getUserByEmail(normalizedEmail);
     } catch (dbError) {
       console.error(`[Auth API] Database query error fetching user (${normalizedEmail}):`, dbError);
+      if (isTursoAuthError(dbError)) {
+        return errorResponse(
+          'Database authentication failed (HTTP 401). TURSO_AUTH_TOKEN is invalid, expired, or mismatched with TURSO_DATABASE_URL. Update the token and redeploy.',
+          'TURSO_AUTH_FAILED',
+          401
+        );
+      }
       return errorResponse(
         'We could not reach the account database. Please try again in a moment.',
         'DATABASE_UNAVAILABLE',

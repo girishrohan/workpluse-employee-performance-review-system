@@ -406,7 +406,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
 
   const departments = Array.from(new Set(participants.map((p: any) => p.department))).sort();
 
-  const [editing, setEditing] = useState<Record<string, { score: number | null; advice: string; promotion: "promote" | "keep_current" | "needs_coaching"; promotedTitle: string; award: string } | undefined>>({});
+  const [editing, setEditing] = useState<Record<string, { score: number | null; advice: string; promotion: "promote" | "keep_current" | "needs_coaching"; promotedRole: string; promotedTitle: string; award: string } | undefined>>({});
   const [saving, setSaving] = useState<Record<string, boolean>>({});
 
   // Paginated view
@@ -426,7 +426,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
         admin_score: values.score,
         admin_advice: values.advice,
         promotion_decision: values.promotion,
-        promoted_role: values.promotion === "promote" ? values.promotedTitle : null,
+        promoted_role: values.promotion === "promote" ? (values.promotedRole || null) : null,
         promoted_title: values.promotion === "promote" ? values.promotedTitle : null,
         award: values.award,
       });
@@ -454,15 +454,10 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
         ends_on: endDate,
         status,
         cycle_type: duration === "custom" ? "custom" : duration === "90" ? "90_day" : "120_day",
-        duration_days: duration === "custom" ? "0" : duration,
+        duration_days: duration === "custom" ? 0 : Number(duration),
       });
 
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || "Failed to create cycle.");
-      }
-
-      const newCycleId = res.cycle?.id;
+      const newCycleId = res?.cycle?.id ? String(res.cycle.id) : undefined;
       setNewCycleOpen(false);
       setNewCycleForm({ name: "", duration: "90", startDate: "", endDate: "", status: "Draft" });
 
@@ -487,6 +482,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
         score: p.admin_score ?? null,
         advice: p.admin_advice || "",
         promotion: (p.promotion_decision as "promote" | "keep_current" | "needs_coaching") || "keep_current",
+        promotedRole: p.promoted_role || p.role || "employee",
         promotedTitle: p.promoted_title || "",
         award: p.award || "none",
       },
@@ -733,15 +729,30 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                               <option value="needs_coaching">Needs Coaching</option>
                             </select>
                             {edit.promotion === "promote" && (
-                              <input
-                                type="text"
-                                value={edit.promotedTitle}
-                                onChange={(e) => {
-                                  setEditing((prev) => ({ ...prev, [p.id]: { ...prev[p.id]!, promotedTitle: e.target.value } }));
-                                }}
-                                placeholder="New title"
-                                className="title-input"
-                              />
+                              <>
+                                <select
+                                  value={edit.promotedRole}
+                                  onChange={(e) => {
+                                    setEditing((prev) => ({ ...prev, [p.id]: { ...prev[p.id]!, promotedRole: e.target.value } }));
+                                  }}
+                                  className="promotion-select"
+                                  aria-label="Promoted role"
+                                >
+                                  <option value="employee">Employee</option>
+                                  <option value="manager">Manager</option>
+                                  <option value="hr">HR</option>
+                                  <option value="admin">Admin</option>
+                                </select>
+                                <input
+                                  type="text"
+                                  value={edit.promotedTitle}
+                                  onChange={(e) => {
+                                    setEditing((prev) => ({ ...prev, [p.id]: { ...prev[p.id]!, promotedTitle: e.target.value } }));
+                                  }}
+                                  placeholder="New title"
+                                  className="title-input"
+                                />
+                              </>
                             )}
                             <select
                               value={edit.award}
@@ -780,7 +791,7 @@ function AdminReviewView({ cycles, assessments, participants, busy, run, cycleId
                             <button
                               className="button button-primary button-sm"
                               type="button"
-                              disabled={saving[p.id] || !edit.score || !edit.advice}
+                              disabled={saving[p.id] || edit.score == null || !edit.advice}
                               onClick={() => submitAdminReview(p)}
                             >
                               {saving[p.id] ? "Saving…" : "Save"}

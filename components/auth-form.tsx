@@ -20,6 +20,8 @@ const LOGIN_ERROR_MESSAGES: Record<string, string> = {
     "That email and password don't match. Check your credentials and try again.",
   DATABASE_UNAVAILABLE:
     "We can't reach the account database right now. Please try again in a moment.",
+  TURSO_AUTH_FAILED:
+    "Database authentication failed (HTTP 401). TURSO_AUTH_TOKEN is invalid, expired, or mismatched with TURSO_DATABASE_URL. Update the token and redeploy.",
   AUTH_SERVICE_ERROR: "We couldn't verify your password right now. Please try again.",
   SESSION_ERROR: "We couldn't create your session. Please try again.",
   FORBIDDEN: "Your role does not have access to that page. You were redirected to your workspace.",
@@ -37,6 +39,8 @@ const SIGNUP_ERROR_MESSAGES: Record<string, string> = {
     "This workspace already has an administrator. Ask them to create your account, or sign in instead.",
   DATABASE_UNAVAILABLE:
     "We can't reach the account database right now. Please try again in a moment.",
+  TURSO_AUTH_FAILED:
+    "Database authentication failed (HTTP 401). TURSO_AUTH_TOKEN is invalid, expired, or mismatched with TURSO_DATABASE_URL. Update the token and redeploy.",
   UNEXPECTED_ERROR: "We couldn't create your account right now. Please try again in a moment.",
 };
 

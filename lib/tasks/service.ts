@@ -1,6 +1,6 @@
 import 'server-only';
 import { randomUUID } from 'crypto';
-import { ensureTasksTable, getDb, type Database } from '@/lib/db/client';
+import { ensureNotificationsTable, ensureTasksTable, getDb, type Database } from '@/lib/db/client';
 import { officeNow } from '@/lib/attendance/service';
 import type { VerifiedSession } from '@/lib/auth/dal';
 import { sendTaskAssignedEmail, sendTaskStatusEmail } from './notifications';
@@ -355,8 +355,15 @@ export async function listTasks(
     clauses.push('t.assigned_by_manager_id = ?');
     args.push(session.userId);
   } else if (session.role === 'manager') {
-    clauses.push('t.assigned_by_manager_id = ?');
-    args.push(session.userId);
+    if (filters.view === 'received') {
+      // Managers viewing tasks assigned TO them (by Admin).
+      clauses.push('t.assigned_to_user_id = ?');
+      args.push(session.userId);
+    } else {
+      // Default: managers see every task they assigned.
+      clauses.push('t.assigned_by_manager_id = ?');
+      args.push(session.userId);
+    }
   } else {
     const employeeIds = await resolveSessionEmployeeIds(db, session);
     const scopeClauses = ['t.assigned_to_user_id = ?', 'LOWER(TRIM(COALESCE(t.assigned_to_email, \'\'))) = LOWER(TRIM(?))'];
@@ -541,7 +548,182 @@ export async function createTask(
     });
   }
 
+  // Create inbound task notification for the assignee.
+  try {
+    await createNotification(db, {
+      taskId: id,
+      taskTitle: title,
+      recipientUserId: assignedToUserId,
+      recipientRole: session.role === 'admin' ? 'manager' : 'employee',
+      senderUserId: session.userId,
+      senderName: session.fullName,
+      message: `${session.fullName} assigned you a new task: "${title}".`,
+    });
+  } catch (notifErr) {
+    console.error('[Tasks] Notification creation failed (non-fatal):', notifErr);
+  }
+
   return { task, status: 201 };
+}
+
+/**
+ * Create an inbound task notification for a recipient.
+ */
+async function createNotification(
+  db: Database,
+  input: {
+    taskId: string;
+    taskTitle: string;
+    recipientUserId: string;
+    recipientRole: string;
+    senderUserId: string;
+    senderName: string;
+    message: string;
+  }
+): Promise<void> {
+  await ensureNotificationsTable(db);
+  const id = randomUUID();
+  await db.run(
+    `INSERT INTO task_notifications
+       (id, task_id, task_title, recipient_user_id, recipient_role, sender_user_id, sender_name, message, is_read, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+    id,
+    input.taskId,
+    input.taskTitle,
+    input.recipientUserId,
+    input.recipientRole,
+    input.senderUserId,
+    input.senderName,
+    input.message
+  );
+}
+
+/**
+ * List unread/read notifications for a user (most recent first).
+ */
+export async function listNotifications(
+  session: VerifiedSession,
+  filters: { unreadOnly?: boolean; limit?: number } = {}
+): Promise<{ notifications: TaskNotification[]; unreadCount: number }> {
+  const db = await getDb();
+  await ensureNotificationsTable(db);
+
+  const clauses: string[] = ['recipient_user_id = ?'];
+  const args: (string | null)[] = [session.userId];
+
+  if (filters.unreadOnly) {
+    clauses.push('is_read = 0');
+  }
+
+  const limit = filters.limit ?? 50;
+  const rows = await db.all<TaskNotificationRow[]>(
+    `SELECT *
+       FROM task_notifications
+      WHERE ${clauses.join(' AND ')}
+      ORDER BY created_at DESC
+      LIMIT ?`,
+    ...args,
+    limit
+  );
+
+  const notifications = rows.map(mapNotificationRow);
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+
+  return { notifications, unreadCount };
+}
+
+/**
+ * Mark a notification as read. Only the recipient can mark their own notifications.
+ */
+export async function markNotificationRead(
+  session: VerifiedSession,
+  notificationId: string
+): Promise<{ error?: string; status: number }> {
+  const db = await getDb();
+  await ensureNotificationsTable(db);
+
+  const row = await db.get<TaskNotificationRow>(
+    'SELECT * FROM task_notifications WHERE id = ?',
+    notificationId
+  );
+  if (!row) {
+    return { error: 'Notification not found.', status: 404 };
+  }
+  if (row.recipient_user_id !== session.userId) {
+    return { error: 'You can only mark your own notifications as read.', status: 403 };
+  }
+
+  await db.run(
+    `UPDATE task_notifications
+       SET is_read = 1, read_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+     WHERE id = ?`,
+    notificationId
+  );
+
+  return { status: 200 };
+}
+
+/**
+ * Mark all notifications for a user as read.
+ */
+export async function markAllNotificationsRead(
+  session: VerifiedSession
+): Promise<{ error?: string; status: number }> {
+  const db = await getDb();
+  await ensureNotificationsTable(db);
+
+  await db.run(
+    `UPDATE task_notifications
+       SET is_read = 1, read_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+     WHERE recipient_user_id = ? AND is_read = 0`,
+    session.userId
+  );
+
+  return { status: 200 };
+}
+
+type TaskNotification = {
+  id: string;
+  taskId: string;
+  taskTitle: string;
+  recipientUserId: string;
+  recipientRole: string;
+  senderUserId: string | null;
+  senderName: string | null;
+  message: string;
+  isRead: boolean;
+  createdAt: string | null;
+  readAt: string | null;
+};
+
+type TaskNotificationRow = {
+  id: string;
+  task_id: string;
+  task_title: string;
+  recipient_user_id: string;
+  recipient_role: string;
+  sender_user_id: string | null;
+  sender_name: string | null;
+  message: string;
+  is_read: number;
+  created_at: string | null;
+  read_at: string | null;
+};
+
+function mapNotificationRow(row: TaskNotificationRow): TaskNotification {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    taskTitle: row.task_title,
+    recipientUserId: row.recipient_user_id,
+    recipientRole: row.recipient_role,
+    senderUserId: row.sender_user_id,
+    senderName: row.sender_name,
+    message: row.message,
+    isRead: row.is_read === 1,
+    createdAt: row.created_at,
+    readAt: row.read_at,
+  };
 }
 
 async function canEmployeeActOnTask(db: Database, session: VerifiedSession, row: TaskJoinRow): Promise<boolean> {
